@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use PDO;
+
+class QueryRepository
+{
+    public function __construct(
+        private PDO $pdo,
+        private PythonServiceClient $pythonClient
+    ) {}
+
+    public function analyzeWithRetrySupport(string $queryToken, string $originalName, string $storedPath, int $topK = 5): array
+    {
+        // Kiểm tra token để tránh tạo trùng bản ghi khi bấm thử lại
+        $stmt = $this->pdo->prepare("SELECT * FROM analysis_queries WHERE query_token = :token");
+        $stmt->execute([':token' => $queryToken]);
+        $existing = $stmt->fetch();
+
+        if (!$existing) {
+            $ins = $this->pdo->prepare(
+                "INSERT INTO analysis_queries (query_token, original_filename, stored_path, status)
+                 VALUES (:token, :orig, :path, 'pending')"
+            );
+            $ins->execute([
+                ':token' => $queryToken,
+                ':orig'  => $originalName,
+                ':path'  => $storedPath,
+            ]);
+            $queryId = (int) $this->pdo->lastInsertId();
+        } else {
+            $queryId = (int) $existing['id'];
+            $storedPath = $existing['stored_path'];
+        }
+
+        $res = $this->pythonClient->analyze($storedPath, $topK);
+
+        if ($res['ok']) {
+            $data = $res['data'];
+            $upd = $this->pdo->prepare(
+                "UPDATE analysis_queries
+                 SET predicted_family = :family, confidence = :conf, result_json = :json,
+                     status = 'completed', error_code = NULL, error_message = NULL
+                 WHERE id = :id"
+            );
+            $upd->execute([
+                ':family' => $data['predicted_family'] ?? null,
+                ':conf'   => $data['confidence'] ?? null,
+                ':json'   => json_encode($data, JSON_UNESCAPED_UNICODE),
+                ':id'     => $queryId,
+            ]);
+        } else {
+            $upd = $this->pdo->prepare(
+                "UPDATE analysis_queries
+                 SET status = 'failed', error_code = :code, error_message = :msg
+                 WHERE id = :id"
+            );
+            $upd->execute([
+                ':code' => $res['error_code'],
+                ':msg'  => $res['message'],
+                ':id'   => $queryId,
+            ]);
+        }
+
+        $res['query_id'] = $queryId;
+        $res['query_token'] = $queryToken;
+        return $res;
+    }
+
+    public function saveFeedback(int $queryId, ?int $selectedSampleId, ?string $expectedFamily, ?string $comment): int
+    {
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO search_feedbacks (query_id, selected_sample_id, expected_family, comment)
+             VALUES (:qid, :sid, :family, :comment)"
+        );
+        $stmt->execute([
+            ':qid'     => $queryId,
+            ':sid'     => $selectedSampleId,
+            ':family'  => $expectedFamily,
+            ':comment' => $comment,
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+}
