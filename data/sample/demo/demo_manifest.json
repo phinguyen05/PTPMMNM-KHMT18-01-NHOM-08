@@ -1,0 +1,54 @@
+{
+  "case1_same_pitch_diff_family": [
+    {
+      "note_key": "guitar_acoustic_021-060-075",
+      "raw_rel_path": "data/raw/nsynth-valid/audio/guitar_acoustic_021-060-075.wav",
+      "instrument_family": "guitar",
+      "pitch": 60,
+      "note_name": "C4",
+      "instrument_code": "guitar_acoustic_021",
+      "velocity": 75,
+      "source_name": "Google Magenta NSynth",
+      "license_info": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "demo_file": "data/sample/demo/case1_1_guitar_C4_guitar_acoustic_021-060-075.wav"
+    },
+    {
+      "note_key": "organ_electronic_028-060-075",
+      "raw_rel_path": "data/raw/nsynth-test/audio/organ_electronic_028-060-075.wav",
+      "instrument_family": "organ",
+      "pitch": 60,
+      "note_name": "C4",
+      "instrument_code": "organ_electronic_028",
+      "velocity": 75,
+      "source_name": "Google Magenta NSynth",
+      "license_info": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "demo_file": "data/sample/demo/case1_2_organ_C4_organ_electronic_028-060-075.wav"
+    }
+  ],
+  "case2_same_instrument_diff_pitch": [
+    {
+      "note_key": "guitar_acoustic_021-060-075",
+      "raw_rel_path": "data/raw/nsynth-valid/audio/guitar_acoustic_021-060-075.wav",
+      "instrument_family": "guitar",
+      "pitch": 60,
+      "note_name": "C4",
+      "instrument_code": "guitar_acoustic_021",
+      "velocity": 75,
+      "source_name": "Google Magenta NSynth",
+      "license_info": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "demo_file": "data/sample/demo/case2_1_guitar_C4_guitar_acoustic_021-060-075.wav"
+    },
+    {
+      "note_key": "guitar_acoustic_021-072-075",
+      "raw_rel_path": "data/raw/nsynth-valid/audio/guitar_acoustic_021-072-075.wav",
+      "instrument_family": "guitar",
+      "pitch": 72,
+      "note_name": "C5",
+      "instrument_code": "guitar_acoustic_021",
+      "velocity": 75,
+      "source_name": "Google Magenta NSynth",
+      "license_info": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "demo_file": "data/sample/demo/case2_2_guitar_C5_guitar_acoustic_021-072-075.wav"
+    }
+  ]
+}

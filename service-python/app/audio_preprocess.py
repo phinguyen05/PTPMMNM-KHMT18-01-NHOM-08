@@ -99,7 +99,9 @@ def extract_timbre_features(y: np.ndarray, sr: int = TARGET_SAMPLE_RATE) -> np.n
         y_trimmed = y
 
     mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=20)
-    mfcc_delta = librosa.feature.delta(mfcc)
+    n_frames = mfcc.shape[1]
+    delta_width = min(9, n_frames if n_frames % 2 == 1 else n_frames - 1)
+    mfcc_delta = librosa.feature.delta(mfcc, width=delta_width) if delta_width >= 3 else np.zeros_like(mfcc)
     spectral_contrast = librosa.feature.spectral_contrast(y=y_trimmed, sr=sr)
     centroid = librosa.feature.spectral_centroid(y=y_trimmed, sr=sr)
     bandwidth = librosa.feature.spectral_bandwidth(y=y_trimmed, sr=sr)

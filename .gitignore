@@ -23,3 +23,7 @@ service-python/models/*
 Thumbs.db
 .vscode/
 .idea/
+
+data/sample/library/
+
+data/sample/library/
