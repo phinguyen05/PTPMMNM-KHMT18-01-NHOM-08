@@ -23,8 +23,8 @@ if (!is_dir($libraryDir)) {
     mkdir($libraryDir, 0775, true);
 }
 
-$targetFamilies = ['brass', 'flute', 'guitar', 'keyboard', 'string'];
-$limitPerFamily = 25;
+$targetFamilies = ['brass', 'guitar', 'organ', 'string'];
+$limitPerFamily = 50;
 $counts = array_fill_keys($targetFamilies, 0);
 
 $examples = json_decode(file_get_contents($metaFile), true);

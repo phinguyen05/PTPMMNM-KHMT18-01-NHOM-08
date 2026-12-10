@@ -243,7 +243,7 @@ def clear_generated_files(directory: Path) -> None:
 def export_library_and_sql(library_items: List[dict]) -> List[dict]:
     """
     Sao chép 200 tệp thư viện sang `data/sample/library/` và `app-php/storage/library/`,
-    đồng thời sinh tệp SQL seed nạp sẵn vào bảng `audio_samples`.
+    đồng thời sinh tệp SQL seed nạp sẵn vào bảng `audio_samples` khớp `001_init.sql`.
     """
     sample_library_dir = SAMPLE_DIR / "library"
     sample_library_dir.mkdir(parents=True, exist_ok=True)
@@ -264,6 +264,9 @@ def export_library_and_sql(library_items: List[dict]) -> List[dict]:
         shutil.copy2(source_file, LIBRARY_DIR / filename)
 
         title = f"{record['instrument_family'].capitalize()} {record['note_name']} ({record['instrument_code']})"
+        python_rel_path = f"../app-php/storage/library/{filename}"
+        public_url = f"/storage/library/{filename}"
+
         library_entries.append({
             **record,
             "sample_id": sample_id,
@@ -275,11 +278,14 @@ def export_library_and_sql(library_items: List[dict]) -> List[dict]:
 
         sql_lines.append(
             "INSERT INTO audio_samples "
-            "(id, title, instrument_family, pitch, instrument_code, file_path, source_name, license_info, status) "
-            f"VALUES ({sample_id}, '{escape_sql_string(title)}', '{record['instrument_family']}', "
-            f"{record['pitch']}, '{escape_sql_string(record['instrument_code'])}', '{escape_sql_string(filename)}', "
-            f"'{escape_sql_string(SOURCE_NAME)}', '{escape_sql_string(LICENSE_INFO)}', 'published') "
-            "ON DUPLICATE KEY UPDATE title=VALUES(title), status=VALUES(status);"
+            "(id, sample_code, instrument_family, instrument_code, pitch, source_name, usage_license, file_path, public_url, status) "
+            f"VALUES ({sample_id}, '{escape_sql_string(record['note_key'])}', '{record['instrument_family']}', "
+            f"'{escape_sql_string(record['instrument_code'])}', {record['pitch']}, "
+            f"'{escape_sql_string(SOURCE_NAME)}', '{escape_sql_string(LICENSE_INFO)}', "
+            f"'{escape_sql_string(python_rel_path)}', '{escape_sql_string(public_url)}', 'published') "
+            "ON DUPLICATE KEY UPDATE sample_code=VALUES(sample_code), instrument_family=VALUES(instrument_family), "
+            "instrument_code=VALUES(instrument_code), pitch=VALUES(pitch), source_name=VALUES(source_name), "
+            "usage_license=VALUES(usage_license), file_path=VALUES(file_path), public_url=VALUES(public_url), status=VALUES(status);"
         )
 
     SEED_SQL_PATH.parent.mkdir(parents=True, exist_ok=True)
