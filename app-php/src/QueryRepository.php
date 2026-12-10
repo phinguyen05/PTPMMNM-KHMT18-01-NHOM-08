@@ -15,7 +15,6 @@ class QueryRepository
 
     public function analyzeWithRetrySupport(string $queryToken, string $originalName, string $storedPath, int $topK = 5): array
     {
-        // Kiểm tra token để tránh tạo trùng bản ghi khi bấm thử lại
         $stmt = $this->pdo->prepare("SELECT * FROM analysis_queries WHERE query_token = :token");
         $stmt->execute([':token' => $queryToken]);
         $existing = $stmt->fetch();
@@ -83,5 +82,21 @@ class QueryRepository
             ':comment' => $comment,
         ]);
         return (int) $this->pdo->lastInsertId();
+    }
+
+    public function listRecentFeedbacks(int $limit = 50): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT f.id, f.query_id, f.selected_sample_id, f.expected_family, f.comment, f.created_at,
+                    q.original_filename, q.predicted_family, s.sample_code
+             FROM search_feedbacks f
+             LEFT JOIN analysis_queries q ON q.id = f.query_id
+             LEFT JOIN audio_samples s ON s.id = f.selected_sample_id
+             ORDER BY f.id DESC
+             LIMIT :lim"
+        );
+        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll();
     }
 }

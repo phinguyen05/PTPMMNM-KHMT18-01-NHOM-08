@@ -13,6 +13,12 @@ class SampleRepository
         private PythonServiceClient $pythonClient
     ) {}
 
+    public function listAll(): array
+    {
+        $stmt = $this->pdo->query("SELECT * FROM audio_samples ORDER BY id DESC");
+        return $stmt->fetchAll();
+    }
+
     public function listPublished(?string $family = null, ?int $pitch = null): array
     {
         $sql = "SELECT * FROM audio_samples WHERE status = 'published'";
@@ -27,7 +33,7 @@ class SampleRepository
             $params[':pitch'] = $pitch;
         }
 
-        $sql .= " ORDER BY id DESC";
+        $sql .= " ORDER BY id ASC";
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
         return $stmt->fetchAll();
@@ -55,8 +61,8 @@ class SampleRepository
             ':instrument_family' => $data['instrument_family'],
             ':instrument_code'   => $data['instrument_code'],
             ':pitch'             => (int) $data['pitch'],
-            ':source_name'       => $data['source_name'] ?? 'Upload người dùng',
-            ':usage_license'     => $data['usage_license'] ?? 'Nội bộ nhóm',
+            ':source_name'       => $data['source_name'] ?? 'Nhập thủ công',
+            ':usage_license'     => $data['usage_license'] ?? 'Nội bộ nhóm 08',
             ':file_path'         => $data['file_path'],
             ':public_url'        => $data['public_url'],
             ':status'            => $data['status'] ?? 'published',

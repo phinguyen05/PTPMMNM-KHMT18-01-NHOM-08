@@ -5,7 +5,7 @@ declare(strict_types=1);
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $path   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 
-// 1. Cho phép PHP built-in server trả trực tiếp file tĩnh (CSS, JS, ảnh, trang embed của Duy)
+// 1. Cho phép PHP built-in server trả trực tiếp file tĩnh (CSS, JS, ảnh, trang embed)
 if (PHP_SAPI === 'cli-server') {
     $staticFile = __DIR__ . $path;
     if ($path !== '/' && is_file($staticFile)) {
@@ -19,10 +19,12 @@ require_once __DIR__ . '/../src/PythonServiceClient.php';
 require_once __DIR__ . '/../src/SampleRepository.php';
 require_once __DIR__ . '/../src/QueryRepository.php';
 require_once __DIR__ . '/../src/Controllers/ApiController.php';
+require_once __DIR__ . '/../src/Controllers/WebController.php';
 require_once __DIR__ . '/../src/Router.php';
 
 use App\Config;
 use App\Controllers\ApiController;
+use App\Controllers\WebController;
 use App\Database;
 use App\PythonServiceClient;
 use App\QueryRepository;
@@ -59,18 +61,7 @@ if ($router->dispatch($method, $path)) {
     exit;
 }
 
-// 4. Nạp giao diện của Duy từ thư mục app-php/templates/
-$templateCandidates = [
-    __DIR__ . '/../templates/home.php',
-    __DIR__ . '/../templates/index.php',
-];
-
-foreach ($templateCandidates as $tpl) {
-    if (is_file($tpl)) {
-        require $tpl;
-        exit;
-    }
-}
-
-http_response_code(404);
-echo 'Chưa tìm thấy tệp giao diện trong app-php/templates/.';
+// 4. Điều hướng giao diện người dùng (search | browse | admin)
+$web  = new WebController($sampleRepo, $queryRepo);
+$page = (string) ($_GET['page'] ?? 'search');
+$web->renderPage($page);
