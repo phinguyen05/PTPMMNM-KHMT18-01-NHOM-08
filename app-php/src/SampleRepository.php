@@ -24,9 +24,10 @@ class SampleRepository
         $sql = "SELECT * FROM audio_samples WHERE status = 'published'";
         $params = [];
 
-        if ($family !== null && $family !== '') {
+        $normalizedFamily = $family !== null ? strtolower(trim($family)) : '';
+        if ($normalizedFamily !== '') {
             $sql .= " AND instrument_family = :family";
-            $params[':family'] = $family;
+            $params[':family'] = $normalizedFamily;
         }
         if ($pitch !== null) {
             $sql .= " AND pitch = :pitch";
@@ -41,12 +42,18 @@ class SampleRepository
 
     public function findByIds(array $ids): array
     {
-        if (empty($ids)) {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $ids),
+            static fn (int $v): bool => $v > 0
+        )));
+
+        if ($ids === []) {
             return [];
         }
+
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $stmt = $this->pdo->prepare("SELECT * FROM audio_samples WHERE id IN ({$placeholders}) AND status = 'published'");
-        $stmt->execute(array_values($ids));
+        $stmt->execute($ids);
         return $stmt->fetchAll();
     }
 
@@ -58,7 +65,7 @@ class SampleRepository
         );
         $stmt->execute([
             ':sample_code'       => $data['sample_code'],
-            ':instrument_family' => $data['instrument_family'],
+            ':instrument_family' => strtolower(trim((string) $data['instrument_family'])),
             ':instrument_code'   => $data['instrument_code'],
             ':pitch'             => (int) $data['pitch'],
             ':source_name'       => $data['source_name'] ?? 'Nhập thủ công',
@@ -78,7 +85,7 @@ class SampleRepository
             "UPDATE audio_samples SET instrument_family = :family, pitch = :pitch, status = :status WHERE id = :id"
         );
         $stmt->execute([
-            ':family' => $family,
+            ':family' => strtolower(trim($family)),
             ':pitch'  => $pitch,
             ':status' => $status,
             ':id'     => $id,
@@ -89,14 +96,18 @@ class SampleRepository
     public function syncPythonIndex(): array
     {
         $stmt = $this->pdo->query(
-            "SELECT id AS sample_id, file_path, instrument_family, pitch, status 
-             FROM audio_samples WHERE status = 'published'"
+            "SELECT id AS sample_id, file_path, instrument_family, pitch, status
+             FROM audio_samples
+             WHERE status = 'published'
+             ORDER BY id ASC"
         );
         $samples = $stmt->fetchAll();
         foreach ($samples as &$row) {
             $row['sample_id'] = (int) $row['sample_id'];
             $row['pitch'] = (int) $row['pitch'];
         }
+        unset($row);
+
         return $this->pythonClient->rebuildIndex($samples);
     }
 }

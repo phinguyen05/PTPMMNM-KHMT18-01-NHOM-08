@@ -36,6 +36,10 @@ class Router
             $this->api->analyze();
             return true;
         }
+        if ($method === 'POST' && $path === '/api/convert') {
+            $this->api->convert();
+            return true;
+        }
         if ($method === 'POST' && $path === '/api/feedback') {
             $this->api->feedback();
             return true;
