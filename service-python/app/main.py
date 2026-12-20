@@ -81,7 +81,7 @@ def health_check() -> Dict[str, Any]:
 @app.post("/analyze")
 async def analyze_audio(
     file: UploadFile = File(...),
-    top_k: int = Form(default=5),
+    top_k: int = Form(default=5, ge=1, le=50),
 ) -> Dict[str, Any]:
     file_bytes = await file.read()
     features, duration, quality_info = preprocess_and_analyze_signal(
@@ -123,6 +123,16 @@ async def convert_melody(
     Chuyển giai điệu của đoạn âm thanh đầu vào (<= 30s) sang họ nhạc cụ đích
     bằng pipeline pYIN + Onset Segmentation + NSynth Sample Synthesis.
     """
+    fmt = response_format.strip().lower()
+    if fmt not in {"json", "wav"}:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error_code": "INVALID_RESPONSE_FORMAT",
+                "message": "response_format chỉ chấp nhận 'json' hoặc 'wav'.",
+            },
+        )
+
     file_bytes = await file.read()
     wav_bytes, info = convert_melody_bytes(
         file_bytes=file_bytes,
@@ -131,7 +141,7 @@ async def convert_melody(
         registry=registry,
     )
 
-    if response_format.strip().lower() == "wav":
+    if fmt == "wav":
         safe_family = info["target_family"]
         return Response(
             content=wav_bytes,
@@ -155,7 +165,8 @@ def rebuild_index(payload: RebuildIndexRequest) -> Dict[str, Any]:
     with registry._lock:
         cached_vectors: Dict[tuple, np.ndarray] = {}
         if (
-            len(registry.index_metadata) == registry.index_vectors.shape[0]
+            registry.index_vectors.ndim == 2
+            and len(registry.index_metadata) == registry.index_vectors.shape[0]
             and registry.index_vectors.shape[1] == FEATURE_DIM
         ):
             for idx, meta in enumerate(registry.index_metadata):
@@ -170,7 +181,7 @@ def rebuild_index(payload: RebuildIndexRequest) -> Dict[str, Any]:
     skipped_count = 0
 
     for item in payload.samples:
-        if item.status != "published":
+        if item.status.strip().lower() != "published":
             skipped_count += 1
             continue
 

@@ -21,6 +21,7 @@ class ModelRegistry:
         self.supported_families: List[str] = []
         self.index_vectors: np.ndarray = np.empty((0, FEATURE_DIM), dtype=np.float32)
         self.index_metadata: List[Dict[str, Any]] = []
+        self.has_index: bool = False
 
     @property
     def is_model_loaded(self) -> bool:
@@ -68,9 +69,11 @@ class ModelRegistry:
                 data = np.load(vec_path)
                 self.index_vectors = data["vectors"].astype(np.float32)
                 self.index_metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+                self.has_index = True
             else:
                 self.index_vectors = np.empty((0, FEATURE_DIM), dtype=np.float32)
                 self.index_metadata = []
+                self.has_index = False
 
     def update_index(self, vectors: np.ndarray, metadata: List[Dict[str, Any]]) -> None:
         with self._lock:
@@ -85,6 +88,7 @@ class ModelRegistry:
                 self.index_vectors = vectors.astype(np.float32)
                 self.index_metadata = metadata
 
+            self.has_index = True
             np.savez_compressed(vec_path, vectors=self.index_vectors)
             meta_path.write_text(
                 json.dumps(self.index_metadata, ensure_ascii=False, indent=2),

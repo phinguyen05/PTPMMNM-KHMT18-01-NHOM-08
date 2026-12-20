@@ -106,6 +106,9 @@ def test_health_endpoint(setup_test_env):
         assert body["model_loaded"] is True
         assert body["feature_dim"] == 140
         assert set(body["supported_families"]) == {"flute", "guitar"}
+        assert isinstance(body["max_melody_duration_seconds"], (int, float))
+        assert body["max_melody_duration_seconds"] > 0
+        assert isinstance(body["model_version"], str) and body["model_version"]
 
 
 def test_rebuild_index_and_analyze_valid(setup_test_env):
@@ -141,6 +144,9 @@ def test_rebuild_index_and_analyze_valid(setup_test_env):
         assert body["detected_pitch"] == 60
         assert body["detected_note_name"] == "C4"
         assert "estimated_snr_db" in body
+        assert set(body["probabilities"].keys()) == {"flute", "guitar"}
+        assert isinstance(body["low_confidence"], bool)
+        assert "audio_quality_warning" in body
 
         client.post("/index/rebuild", json={"samples": [payload["samples"][1]]})
         r_ana2 = client.post("/analyze", files=files, data={"top_k": 2})
@@ -191,6 +197,9 @@ def test_convert_melody_endpoint(setup_test_env, monkeypatch):
         )
         assert res_wav.status_code == 200
         assert res_wav.headers["content-type"] == "audio/wav"
+        assert res_wav.headers["content-disposition"] == 'attachment; filename="converted_guitar.wav"'
+        assert int(res_wav.headers["x-note-count"]) >= 3
+        assert res_wav.headers["x-target-family"] == "guitar"
 
 
 def test_analyze_rejects_too_long_and_corrupt_audio(setup_test_env):
@@ -207,3 +216,134 @@ def test_analyze_rejects_too_long_and_corrupt_audio(setup_test_env):
         res_empty = client.post("/analyze", files={"file": ("empty.wav", b"", "audio/wav")})
         assert res_empty.status_code == 422
         assert res_empty.json()["error_code"] == "INVALID_AUDIO"
+
+        # top_k ngoài khoảng [1, 50]
+        valid_wav = setup_test_env["wav_guitar"]
+        r_k0 = client.post("/analyze", files={"file": ("q.wav", valid_wav, "audio/wav")}, data={"top_k": 0})
+        assert r_k0.status_code == 422
+        r_k51 = client.post("/analyze", files={"file": ("q.wav", valid_wav, "audio/wav")}, data={"top_k": 51})
+        assert r_k51.status_code == 422
+
+
+def test_analyze_low_confidence_sets_warning(setup_test_env, monkeypatch):
+    # Bộ test chỉ có 2 lớp nên confidence luôn >= 0.5; nâng ngưỡng để kiểm tra nhánh < LOW_CONFIDENCE_THRESHOLD
+    monkeypatch.setattr("app.main.LOW_CONFIDENCE_THRESHOLD", 1.01)
+    with TestClient(app) as client:
+        res = client.post(
+            "/analyze",
+            files={"file": ("query.wav", setup_test_env["wav_guitar"], "audio/wav")},
+            data={"top_k": 1},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["low_confidence"] is True
+        assert body["audio_quality_warning"]
+
+
+def test_convert_rejects_invalid_inputs(setup_test_env, monkeypatch):
+    monkeypatch.setenv("AUDIO_LIBRARY_DIR", str(setup_test_env["tmp_path"]))
+    monkeypatch.setenv("MAX_MELODY_DURATION_SECONDS", "2.0")
+    lib_guitar = setup_test_env["tmp_path"] / "guitar_acoustic_001-060-075.wav"
+    lib_guitar.write_bytes(setup_test_env["wav_guitar"])
+
+    melody_wav = _make_melody_wav_bytes()
+    too_long_wav = _make_wav_bytes(freq=261.63, duration_sec=2.6, timbre="guitar")
+    silence_buf = io.BytesIO()
+    sf.write(silence_buf, np.zeros(16000, dtype=np.float32), 16000, format="WAV")
+
+    with TestClient(app) as client:
+        # Sai response_format
+        r_fmt = client.post(
+            "/convert",
+            files={"file": ("melody.wav", melody_wav, "audio/wav")},
+            data={"target_family": "guitar", "response_format": "mp3"},
+        )
+        assert r_fmt.status_code == 400
+        assert r_fmt.json()["error_code"] == "INVALID_RESPONSE_FORMAT"
+
+        # Sai target_family
+        r_fam = client.post(
+            "/convert",
+            files={"file": ("melody.wav", melody_wav, "audio/wav")},
+            data={"target_family": "violin", "response_format": "json"},
+        )
+        assert r_fam.status_code == 400
+        assert r_fam.json()["error_code"] == "UNSUPPORTED_TARGET_FAMILY"
+
+        # Đuôi tệp không hỗ trợ (vd: .webm từ micro trình duyệt)
+        r_ext = client.post(
+            "/convert",
+            files={"file": ("melody.webm", melody_wav, "audio/webm")},
+            data={"target_family": "guitar"},
+        )
+        assert r_ext.status_code == 400
+        assert r_ext.json()["error_code"] == "UNSUPPORTED_FORMAT"
+
+        # Tệp hỏng
+        r_corrupt = client.post(
+            "/convert",
+            files={"file": ("fake.wav", b"not-audio", "audio/wav")},
+            data={"target_family": "guitar"},
+        )
+        assert r_corrupt.status_code == 422
+        assert r_corrupt.json()["error_code"] == "INVALID_AUDIO"
+
+        # Vượt giới hạn thời lượng giai điệu
+        r_long = client.post(
+            "/convert",
+            files={"file": ("long.wav", too_long_wav, "audio/wav")},
+            data={"target_family": "guitar"},
+        )
+        assert r_long.status_code == 422
+        assert r_long.json()["error_code"] == "AUDIO_TOO_LONG"
+
+        # Im lặng hoàn toàn -> INVALID_AUDIO hoặc NO_MELODY_DETECTED
+        r_silent = client.post(
+            "/convert",
+            files={"file": ("silent.wav", silence_buf.getvalue(), "audio/wav")},
+            data={"target_family": "guitar"},
+        )
+        assert r_silent.status_code == 422
+        assert r_silent.json()["error_code"] in {"INVALID_AUDIO", "NO_MELODY_DETECTED"}
+
+
+def test_convert_respects_rebuilt_index_status(setup_test_env, monkeypatch):
+    monkeypatch.setenv("AUDIO_LIBRARY_DIR", str(setup_test_env["tmp_path"]))
+    # Đặt file guitar trên đĩa, nhưng rebuild chỉ mục chỉ giữ flute (" Published ")
+    lib_guitar = setup_test_env["tmp_path"] / "guitar_acoustic_001-060-075.wav"
+    lib_guitar.write_bytes(setup_test_env["wav_guitar"])
+
+    melody_wav = _make_melody_wav_bytes()
+    with TestClient(app) as client:
+        r_idx = client.post(
+            "/index/rebuild",
+            json={
+                "samples": [
+                    {
+                        "sample_id": 201,
+                        "file_path": str(setup_test_env["p_guitar"]),
+                        "instrument_family": "guitar",
+                        "pitch": 60,
+                        "status": "removed",
+                    },
+                    {
+                        "sample_id": 202,
+                        "file_path": str(setup_test_env["p_flute"]),
+                        "instrument_family": "flute",
+                        "pitch": 72,
+                        "status": " Published ",
+                    },
+                ]
+            },
+        )
+        assert r_idx.status_code == 200
+        assert r_idx.json()["indexed_count"] == 1
+        assert r_idx.json()["skipped_count"] == 1
+
+        r_blocked = client.post(
+            "/convert",
+            files={"file": ("melody.wav", melody_wav, "audio/wav")},
+            data={"target_family": "guitar"},
+        )
+        assert r_blocked.status_code == 400
+        assert r_blocked.json()["error_code"] == "UNSUPPORTED_TARGET_FAMILY"
