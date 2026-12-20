@@ -185,18 +185,21 @@ def _collect_family_samples(
     """
     lib_dir = library_dir or get_library_dir()
     pitch_to_path: Dict[int, Path] = {}
+    blocked_names = set()
     family_norm = target_family.strip().lower()
 
     # Ưu tiên lấy từ metadata đang nạp trong ModelRegistry
     if registry is not None:
         with registry._lock:
             for meta in registry.index_metadata:
-                if str(meta.get("instrument_family", "")).lower() != family_norm:
+                if str(meta.get("instrument_family", "")).strip().lower() != family_norm:
                     continue
-                if meta.get("status", "published") != "published":
+                fp = meta.get("file_path")
+                if str(meta.get("status", "published")).strip().lower() != "published":
+                    if fp:
+                        blocked_names.add(Path(str(fp)).name.lower())
                     continue
                 pitch = meta.get("pitch")
-                fp = meta.get("file_path")
                 if pitch is None or not fp:
                     continue
                 candidate = Path(str(fp))
@@ -206,8 +209,11 @@ def _collect_family_samples(
                     pitch_to_path[int(pitch)] = candidate
 
     # Fallback: quét trực tiếp thư mục library theo tên tệp chuẩn NSynth `<family>_<source>_<id>-<pitch>-<vel>.wav`
-    if not pitch_to_path and lib_dir.exists():
+    allow_fallback = (registry is None) or (not getattr(registry, "has_index", False))
+    if not pitch_to_path and allow_fallback and lib_dir.exists():
         for wav in sorted(lib_dir.glob(f"{family_norm}_*.wav")):
+            if wav.name.lower() in blocked_names:
+                continue
             parts = wav.stem.split("-")
             if len(parts) >= 2 and parts[-2].isdigit():
                 pitch = int(parts[-2])
