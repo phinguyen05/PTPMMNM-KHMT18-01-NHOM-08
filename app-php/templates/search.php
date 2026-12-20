@@ -1,81 +1,75 @@
-<section aria-labelledby="search-title">
-    <h1 id="search-title">Nhận dạng nhạc cụ từ một nốt đơn</h1>
+<?php $aiBanner = AppHelper::asset('images/instrument_wind_1797564712568.jpg'); ?>
+<section class="card stack">
+  <div class="page-banner" style="background-image:linear-gradient(105deg,rgba(15,23,42,.92),rgba(15,23,42,.55)),url('<?= AppHelper::e($aiBanner) ?>')">
+    <span class="eyebrow" style="color:#fbbf24">Phân tích âm sắc &amp; cao độ</span>
+    <h1>Tìm và nhận diện giai điệu / nhạc cụ từ một nốt</h1>
+    <p>Tải tệp âm thanh nốt đơn ngắn (&le; 5 giây; WAV, MP3, OGG, M4A, WEBM, FLAC). Cấu hình <code>GEMINI_API_KEY</code> trong file <code>.env</code> để kích hoạt AI.</p>
+  </div>
 
-    <form id="search-form" class="panel" enctype="multipart/form-data">
-        <div class="field">
-            <label for="note-file">Tệp nốt đơn (giới hạn thời lượng &le; 5 giây)</label>
-            <input type="file" id="note-file" name="file" accept=".wav,.mp3,.ogg,.flac,audio/*" required>
-            <small class="muted">Chỉ tải lên tệp chứa 1 nốt nhạc đơn lẻ (.wav, .mp3, .ogg, .flac), độ dài tối đa 5 giây.</small>
-        </div>
-        <div class="field check-field">
-            <input type="checkbox" id="consent-check" name="consent" required>
-            <label for="consent-check">Tôi khai báo quyền sử dụng hợp pháp và đồng ý điều kiện sử dụng mẫu âm thanh.</label>
-        </div>
-        <button type="submit" class="btn btn-pri">Nhận dạng nốt đơn</button>
+  <label class="fld">
+    <span>Chọn tệp âm thanh nốt đơn (giới hạn thời lượng &le; 5 giây, tối đa 6 MB)</span>
+    <input id="ai-f" type="file" accept="audio/*">
+  </label>
+
+  <div class="terms">
+    Điều kiện sử dụng: Tệp âm thanh tải lên chỉ dùng để phân tích đặc trưng âm học và đối chiếu mẫu trong kho; không công bố công khai nếu bạn không gửi đóng góp ở mục Đóng góp.
+  </div>
+
+  <div class="row">
+    <button id="ai-go" type="button" class="btn btn-amber" data-api="<?= AppHelper::e(AppHelper::url('api_ai_recognize')) ?>">Phân tích &amp; Nhận diện AI</button>
+    <a href="<?= AppHelper::e(AppHelper::url('library')) ?>" class="btn btn-out">Chuyển sang lọc kho mẫu thủ công</a>
+  </div>
+
+  <div id="ai-st" class="alert" role="status" aria-live="polite">Chưa có kết quả. Hãy chọn một tệp âm thanh và bấm "Phân tích &amp; Nhận diện AI".</div>
+
+  <div id="ai-err-actions" class="row" style="display:none">
+    <button id="ai-retry" type="button" class="btn btn-dark btn-sm" data-api="<?= AppHelper::e(AppHelper::url('api_ai_retry')) ?>">↻ Thử lại (dùng lại query_id đã lưu)</button>
+    <a href="<?= AppHelper::e(AppHelper::url('library')) ?>" class="btn btn-out btn-sm">Lọc kho mẫu thủ công</a>
+  </div>
+
+  <div id="ai-result" class="stack" style="display:none">
+    <div id="ai-summary" class="card" style="background:#f8fafc"></div>
+
+    <div class="sec-h">
+      <h2 style="margin:0;font-size:18px">Các mẫu âm sắc gần nhất</h2>
+      <label class="fld" style="min-width:180px">
+        <span class="tiny">Lọc kết quả theo họ nhạc cụ</span>
+        <select id="ai-fam-filter">
+          <option value="Tất cả">Tất cả họ</option>
+          <?php foreach (AppConfig::FAMILIES as $fam): ?>
+            <option value="<?= AppHelper::e($fam) ?>"><?= AppHelper::e($fam) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </label>
+    </div>
+
+    <div id="ai-matches" class="stack"></div>
+
+    <form id="fb-form" class="card stack" data-api="<?= AppHelper::e(AppHelper::url('api_feedback')) ?>" style="background:#fffbeb;border-color:#fde68a">
+      <strong>Phản hồi kết quả không phù hợp</strong>
+      <input type="hidden" id="fb-query" value="">
+      <div class="g2">
+        <label class="fld">
+          <span>Chọn mẫu chưa phù hợp</span>
+          <select id="fb-sample" required></select>
+        </label>
+        <label class="fld">
+          <span>Lý do</span>
+          <select id="fb-reason">
+            <?php foreach (AppConfig::FEEDBACK_REASONS as $reason): ?>
+              <option value="<?= AppHelper::e($reason) ?>"><?= AppHelper::e($reason) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+      </div>
+      <label class="fld">
+        <span>Ghi chú thêm (tùy chọn)</span>
+        <input type="text" id="fb-note" maxlength="300" placeholder="Ví dụ: Đây là tiếng Sáo Trúc chứ không phải Violin...">
+      </label>
+      <div class="row">
+        <button type="submit" class="btn btn-dark btn-sm">Gửi phản hồi kèm query_id</button>
+      </div>
+      <div id="fb-msg" class="alert" role="status" style="display:none"></div>
     </form>
-
-    <div class="panel state-panel" aria-live="polite">
-        <div id="st-empty"><strong>Trạng thái:</strong> Chưa có kết quả.</div>
-        <div id="st-loading" class="hidden"><strong>Trạng thái:</strong> Đang phân tích đặc trưng âm sắc...</div>
-        <div id="st-error" class="hidden" role="alert">
-            <p class="err-msg"><strong>Trạng thái:</strong> Có lỗi — <span id="st-error-text"></span></p>
-            <div class="btn-group">
-                <button type="button" id="btn-retry" class="btn btn-pri" data-query-token="">Thử lại</button>
-                <a href="/?page=browse" class="btn btn-ghost">Lọc kho mẫu thủ công</a>
-            </div>
-        </div>
-    </div>
-
-    <div id="result-box" class="hidden">
-        <div class="panel">
-            <h2>Kết quả dự đoán</h2>
-            <p>
-                Họ nhạc cụ dự đoán: <strong id="res-family">-</strong> (<span id="res-conf">0%</span>)
-                | Query ID: <code id="res-qid">-</code>
-            </p>
-            <p id="res-probs" class="muted"></p>
-            <div class="field">
-                <label for="res-filter-family">Lọc danh sách mẫu gần nhất theo họ nhạc cụ</label>
-                <select id="res-filter-family">
-                    <option value="">Tất cả (4 họ)</option>
-                    <option value="brass">brass</option>
-                    <option value="guitar">guitar</option>
-                    <option value="organ">organ</option>
-                    <option value="string">string</option>
-                </select>
-            </div>
-        </div>
-
-        <div id="nearest-list" class="stack"></div>
-
-        <div class="panel">
-            <h3>Phản hồi kết quả không phù hợp</h3>
-            <form id="feedback-form">
-                <div class="two-col">
-                    <div class="field">
-                        <label for="fb-sample">Chọn mẫu gần nhất liên quan (tùy chọn)</label>
-                        <select id="fb-sample">
-                            <option value="">-- Không chọn mẫu cụ thể --</option>
-                        </select>
-                    </div>
-                    <div class="field">
-                        <label for="fb-expected">Họ nhạc cụ đúng kỳ vọng (tùy chọn)</label>
-                        <select id="fb-expected">
-                            <option value="">-- Chọn họ đúng --</option>
-                            <option value="brass">brass</option>
-                            <option value="guitar">guitar</option>
-                            <option value="organ">organ</option>
-                            <option value="string">string</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="field">
-                    <label for="fb-note">Ghi chú</label>
-                    <input type="text" id="fb-note" placeholder="Nhập nhận xét nếu kết quả chưa đúng">
-                </div>
-                <button type="submit" class="btn btn-sec">Gửi phản hồi</button>
-            </form>
-            <p id="fb-done" class="ok-msg hidden" role="status"></p>
-        </div>
-    </div>
+  </div>
 </section>

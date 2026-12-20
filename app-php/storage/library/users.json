@@ -1,0 +1,12 @@
+[
+    {
+        "id": "usr_3a6c02e65463",
+        "displayName": "admin",
+        "email": "admin@gmail.com",
+        "passwordHash": "$2y$10$oeArT.wNmg8wtkcKRFMpJuz.shATVZwVNqPeJefIVGYEeLWoonLFO",
+        "favoriteFamily": "Dây",
+        "provider": "email",
+        "role": "admin",
+        "createdAt": "2026-12-20T18:29:50+00:00"
+    }
+]

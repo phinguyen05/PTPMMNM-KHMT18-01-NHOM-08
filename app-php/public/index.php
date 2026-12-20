@@ -2,66 +2,61 @@
 
 declare(strict_types=1);
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$path   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-
-// 1. Cho phép PHP built-in server trả trực tiếp file tĩnh (CSS, JS, ảnh, trang embed)
+// Cho phép PHP built-in server (php -S ... -t public public/index.php) phục vụ thẳng file tĩnh (CSS/JS/ảnh/embed).
 if (PHP_SAPI === 'cli-server') {
-    $staticFile = __DIR__ . $path;
-    if ($path !== '/' && is_file($staticFile)) {
+    $uriPath = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    $staticFile = __DIR__ . $uriPath;
+    if ($uriPath !== '/' && $uriPath !== '/index.php' && is_file($staticFile)) {
         return false;
     }
 }
 
-require_once __DIR__ . '/../src/Config.php';
-require_once __DIR__ . '/../src/Database.php';
-require_once __DIR__ . '/../src/PythonServiceClient.php';
-require_once __DIR__ . '/../src/SampleRepository.php';
-require_once __DIR__ . '/../src/QueryRepository.php';
-require_once __DIR__ . '/../src/Controllers/ApiController.php';
-require_once __DIR__ . '/../src/Controllers/WebController.php';
-require_once __DIR__ . '/../src/Router.php';
+$rootDir = dirname(__DIR__);
+require_once $rootDir . '/src/bootstrap.php';
+require_once $rootDir . '/src/Models/SampleRepository.php';
+require_once $rootDir . '/src/Models/CommentModel.php';
+require_once $rootDir . '/src/Models/FeedbackModel.php';
+require_once $rootDir . '/src/Models/UserModel.php';
+require_once $rootDir . '/src/Services/AnalyticsService.php';
+require_once $rootDir . '/src/Services/AudioStorageService.php';
+require_once $rootDir . '/src/Services/AudioClassifierService.php';
+require_once $rootDir . '/src/Controllers/AuthController.php';
+require_once $rootDir . '/src/Controllers/WebController.php';
 
-use App\Config;
-use App\Controllers\ApiController;
-use App\Controllers\WebController;
-use App\Database;
-use App\PythonServiceClient;
-use App\QueryRepository;
-use App\Router;
-use App\SampleRepository;
-
-Config::load(__DIR__ . '/../../.env');
-
-// 2. Phục vụ tệp âm thanh từ thư mục storage/library/
-if ($method === 'GET' && str_starts_with($path, '/storage/library/')) {
-    $fileName = basename($path);
-    $fullPath = __DIR__ . '/../storage/library/' . $fileName;
-    if (is_file($fullPath)) {
-        $mime = mime_content_type($fullPath) ?: 'audio/wav';
-        header('Content-Type: ' . $mime);
-        header('Content-Length: ' . filesize($fullPath));
-        header('Accept-Ranges: bytes');
-        readfile($fullPath);
-        exit;
-    }
-    http_response_code(404);
-    exit('Audio not found');
+if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'httponly' => true,
+        'samesite' => 'Lax',
+        'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+    ]);
+    session_start();
 }
 
-// 3. Khởi tạo dịch vụ và điều hướng toàn bộ API (/api/...)
-$pdo          = Database::getConnection();
-$pythonClient = new PythonServiceClient();
-$sampleRepo   = new SampleRepository($pdo, $pythonClient);
-$queryRepo    = new QueryRepository($pdo, $pythonClient);
-$api          = new ApiController($sampleRepo, $queryRepo, $pythonClient);
-$router       = new Router($api);
+$templatesDir = $rootDir . '/templates';
+$storage = new StorageManager($rootDir . '/storage');
+$samples = new SampleRepository($storage);
+$comments = new CommentModel($storage);
+$feedback = new FeedbackModel($storage);
+$users = new UserModel($storage);
+$audioStorage = new AudioStorageService($storage);
+$classifier = new AudioClassifierService($storage, $samples);
+$analytics = new AnalyticsService($storage);
+$auth = new AuthController($users, $templatesDir);
 
-if ($router->dispatch($method, $path)) {
-    exit;
-}
+$controller = new WebController(
+    $samples,
+    $comments,
+    $feedback,
+    $users,
+    $audioStorage,
+    $classifier,
+    $analytics,
+    $auth,
+    $templatesDir
+);
 
-// 4. Điều hướng giao diện người dùng (search | browse | admin)
-$web  = new WebController($sampleRepo, $queryRepo);
-$page = (string) ($_GET['page'] ?? 'search');
-$web->renderPage($page);
+$route = (string) ($_GET['route'] ?? 'home');
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$controller->dispatch($route, $method);

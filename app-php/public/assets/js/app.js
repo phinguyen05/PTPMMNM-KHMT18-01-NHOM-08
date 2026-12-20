@@ -1,388 +1,425 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const player = document.getElementById('player');
-  const statusEl = document.getElementById('audio-status');
-  const errorEl = document.getElementById('audio-error');
-
-  let activeName = '';
+(function () {
+  const audio = document.getElementById('ga');
+  const statusEl = document.getElementById('ps');
+  const stopBtn = document.getElementById('pstop');
+  const brokenBtn = document.getElementById('pbrk');
+  const csrf = document.body ? (document.body.dataset.csrf || '') : '';
+  let currentTitle = '';
   let queue = [];
-  let activeQueryId = 0;
-  let activeQueryToken = '';
 
-  function setStatus(msg) {
-    if (statusEl) statusEl.textContent = `Trạng thái: ${msg}`;
-  }
+  const setStatus = (msg, kind) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    statusEl.className = kind === 'err' ? 'pstatus err' : (kind === 'ok' ? 'pstatus ok' : 'pstatus');
+  };
 
-  function showError(msg) {
-    if (!errorEl) return;
-    errorEl.textContent = `Lỗi âm thanh: ${msg}`;
-    errorEl.classList.remove('hidden');
-    setStatus(`Gặp lỗi khi phát "${activeName || 'mẫu âm thanh'}".`);
-  }
+  const playAudio = (url, title) => {
+    if (!audio || !url) return;
+    currentTitle = title || 'mẫu âm thanh';
+    setStatus('Đang phát: ' + currentTitle, 'ok');
+    audio.src = url;
+    audio.play().catch(() => {});
+  };
 
-  function clearError() {
-    if (!errorEl) return;
-    errorEl.textContent = '';
-    errorEl.classList.add('hidden');
-  }
-
-function playAudio(name, url, keepQueue = false) {
-    if (!keepQueue) queue = [];
-    clearError();
-    activeName = name;
-    setStatus(`Đang phát "${name}"...`);
-    player.pause();
-    player.src = url;
-    const playPromise = player.play();
-    if (playPromise !== undefined) {
-      playPromise.catch((err) => {
-        if (err && err.name === 'AbortError') return;
-        showError(`Không phát được tệp "${name}" (${url}).`);
-      });
-    }
-  }
-
-  if (player) {
-    player.addEventListener('error', () => {
-      queue = [];
-      showError(`Tệp "${activeName}" bị lỗi hoặc không tồn tại.`);
-    });
-
-    player.addEventListener('ended', () => {
+  if (audio) {
+    audio.addEventListener('ended', () => {
       if (queue.length > 0) {
         const next = queue.shift();
-        playAudio(next.name, next.url, true);
-      } else {
-        setStatus(`Đã phát xong "${activeName}".`);
-      }
-    });
-  }
-
-  document.body.addEventListener('click', (e) => {
-    const btn = e.target.closest('.btn-play');
-    if (btn) playAudio(btn.dataset.name, btn.dataset.url);
-  });
-
-  // --- Browse & Compare ---
-  const famSel = document.getElementById('browse-family');
-  const pitchSel = document.getElementById('browse-pitch');
-  function applyBrowseFilter() {
-    const f = famSel ? famSel.value : '';
-    const p = pitchSel ? pitchSel.value : '';
-    document.querySelectorAll('#browse-list .item-card').forEach((card) => {
-      const okF = !f || card.dataset.family === f;
-      const okP = !p || card.dataset.pitch === p;
-      card.classList.toggle('hidden', !(okF && okP));
-    });
-  }
-  if (famSel) famSel.addEventListener('change', applyBrowseFilter);
-  if (pitchSel) pitchSel.addEventListener('change', applyBrowseFilter);
-
-  const slotA = document.getElementById('sample-a-label');
-  const slotB = document.getElementById('sample-b-label');
-  const btnPlayA = document.getElementById('play-sample-a');
-  const btnPlayB = document.getElementById('play-sample-b');
-  const btnSeq = document.getElementById('play-ab-seq');
-  const btnClear = document.getElementById('clear-ab');
-  const compareDetail = document.getElementById('compare-detail');
-
-  async function syncCompareState() {
-    if (!slotA || !slotB) return;
-    const hasA = Boolean(slotA.dataset.url);
-    const hasB = Boolean(slotB.dataset.url);
-    btnPlayA.disabled = !hasA;
-    btnPlayB.disabled = !hasB;
-    btnSeq.disabled = !(hasA && hasB);
-
-    if (hasA && hasB && compareDetail && slotA.dataset.id && slotB.dataset.id) {
-      try {
-        const res = await fetch(`/api/samples/compare?ids=${encodeURIComponent(slotA.dataset.id)},${encodeURIComponent(slotB.dataset.id)}`);
-        const data = await res.json();
-        if (res.ok && Array.isArray(data.samples) && data.samples.length === 2) {
-          const [s1, s2] = data.samples;
-          compareDetail.innerHTML = `
-            <strong>Đối chiếu thông số:</strong>
-            Mẫu A (<code>${s1.sample_code}</code>: họ <b>${s1.instrument_family}</b>, MIDI ${s1.pitch})
-            vs.
-            Mẫu B (<code>${s2.sample_code}</code>: họ <b>${s2.instrument_family}</b>, MIDI ${s2.pitch}).
-          `;
-          compareDetail.classList.remove('hidden');
-        }
-      } catch (_) {}
-    } else if (compareDetail) {
-      compareDetail.classList.add('hidden');
-      compareDetail.innerHTML = '';
-    }
-  }
-
-  document.querySelectorAll('.btn-pick').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.slot === 'A' ? slotA : slotB;
-      target.value = btn.dataset.name;
-      target.dataset.url = btn.dataset.url;
-      target.dataset.id = btn.dataset.id || '';
-      syncCompareState();
-    });
-  });
-
-  if (btnPlayA) btnPlayA.addEventListener('click', () => playAudio(slotA.value, slotA.dataset.url));
-  if (btnPlayB) btnPlayB.addEventListener('click', () => playAudio(slotB.value, slotB.dataset.url));
-  if (btnSeq) {
-    btnSeq.addEventListener('click', () => {
-      queue = [{ name: slotB.value, url: slotB.dataset.url }];
-      playAudio(slotA.value, slotA.dataset.url, true);
-    });
-  }
-  if (btnClear) {
-    btnClear.addEventListener('click', () => {
-      [slotA, slotB].forEach((el) => { el.value = ''; el.dataset.url = ''; el.dataset.id = ''; });
-      syncCompareState();
-    });
-  }
-
-  // --- Search & Recognition ---
-  const searchForm = document.getElementById('search-form');
-  const stEmpty = document.getElementById('st-empty');
-  const stLoading = document.getElementById('st-loading');
-  const stError = document.getElementById('st-error');
-  const stErrorText = document.getElementById('st-error-text');
-  const btnRetry = document.getElementById('btn-retry');
-  const resultBox = document.getElementById('result-box');
-
-  function setSearchState(mode, errText = '') {
-    [stEmpty, stLoading, stError].forEach((el) => el && el.classList.add('hidden'));
-    if (mode === 'empty') stEmpty.classList.remove('hidden');
-    if (mode === 'loading') stLoading.classList.remove('hidden');
-    if (mode === 'error') {
-      stErrorText.textContent = errText;
-      stError.classList.remove('hidden');
-    }
-  }
-
-  async function runRecognition(formData, retryToken = '') {
-    setSearchState('loading');
-    resultBox.classList.add('hidden');
-    if (retryToken) {
-      formData.set('query_token', retryToken);
-    }
-
-    try {
-      const res = await fetch('/api/analyze', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (data.query_id) activeQueryId = Number(data.query_id);
-      if (data.query_token) {
-        activeQueryToken = data.query_token;
-        if (btnRetry) btnRetry.dataset.queryToken = activeQueryToken;
-      }
-
-      if (!res.ok || !data.ok) {
-        setSearchState('error', data.message || 'Lỗi xử lý từ máy chủ phân tích.');
+        setTimeout(() => playAudio(next.url, next.title), 320);
         return;
       }
-
-      const analysis = data.analysis || {};
-      setSearchState('none');
-      document.getElementById('res-family').textContent = analysis.predicted_family || '-';
-      document.getElementById('res-conf').textContent = `${Math.round((analysis.confidence || 0) * 100)}%`;
-      document.getElementById('res-qid').textContent = `#${activeQueryId}`;
-
-      const probsEl = document.getElementById('res-probs');
-      if (probsEl && analysis.probabilities) {
-        const parts = Object.entries(analysis.probabilities)
-          .map(([fam, p]) => `${fam}: ${(Number(p) * 100).toFixed(1)}%`);
-        probsEl.textContent = `Xác suất các họ: ${parts.join(' | ')}`;
-      }
-
-      const listEl = document.getElementById('nearest-list');
-      const fbSel = document.getElementById('fb-sample');
-      listEl.innerHTML = '';
-      fbSel.innerHTML = '<option value="">-- Không chọn mẫu cụ thể --</option>';
-
-      (analysis.similar_samples || []).forEach((s) => {
-        const title = s.sample_code || `Sample #${s.sample_id}`;
-        const simPct = `${(Number(s.similarity_score || 0) * 100).toFixed(1)}%`;
-        const div = document.createElement('div');
-        div.className = 'panel item-head';
-        div.dataset.family = s.instrument_family;
-        div.innerHTML = `
-          <div>
-            <strong>${title}</strong>
-            <div class="muted">
-              Họ: <b>${s.instrument_family}</b> | Cao độ MIDI: ${s.pitch ?? '-'}
-              | Độ tương đồng âm sắc: <b>${simPct}</b>
-              | Nguồn: ${s.source_name || 'NSynth'} (${s.usage_license || 'CC BY 4.0'})
-            </div>
-          </div>
-          <button type="button" class="btn btn-pri btn-play" data-name="${title}" data-url="${s.public_url || ''}">
-            Phát mẫu
-          </button>
-        `;
-        listEl.appendChild(div);
-
-        const opt = document.createElement('option');
-        opt.value = s.sample_id;
-        opt.textContent = `${title} (${s.instrument_family}, MIDI ${s.pitch ?? '-'})`;
-        fbSel.appendChild(opt);
-      });
-
-      resultBox.classList.remove('hidden');
-    } catch (_) {
-      setSearchState('error', 'Không kết nối được dịch vụ phân tích.');
-    }
+      setStatus('Đã phát xong: ' + currentTitle, '');
+    });
+    audio.addEventListener('error', () => {
+      queue = [];
+      setStatus('Lỗi phát tệp âm thanh (audio.onerror): không thể tải hoặc giải mã "' + currentTitle + '".', 'err');
+    });
   }
 
-  if (searchForm) {
-    searchForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const fileInput = document.getElementById('note-file');
-      if (!fileInput.files.length) return;
-      activeQueryToken = '';
-      const file = fileInput.files[0];
-      const probe = document.createElement('audio');
-      probe.src = URL.createObjectURL(file);
-      probe.onloadedmetadata = () => {
-        if (probe.duration > 5.0) {
-          setSearchState('error', `Tệp dài ${probe.duration.toFixed(1)}s, vượt quá giới hạn <= 5 giây.`);
+  if (stopBtn && audio) {
+    stopBtn.addEventListener('click', () => {
+      queue = [];
+      audio.pause();
+      audio.currentTime = 0;
+      setStatus('Đã dừng phát âm thanh.', '');
+    });
+  }
+
+  if (brokenBtn) {
+    brokenBtn.addEventListener('click', () => {
+      playAudio(brokenBtn.dataset.url || '', 'Mẫu kiểm tra lỗi #00');
+    });
+  }
+
+  document.querySelectorAll('.play-note').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const card = btn.closest('.inst');
+      const url = btn.dataset.url || '';
+      const title = btn.dataset.title || '';
+      const sampleId = btn.dataset.id || '';
+      if (card) {
+        card.querySelectorAll('.nbtn.on').forEach((x) => x.classList.remove('on'));
+        btn.classList.add('on');
+        const mainPlay = card.querySelector('.main-play-btn');
+        if (mainPlay) {
+          mainPlay.dataset.url = url;
+          mainPlay.dataset.title = title;
+          mainPlay.textContent = '▶ Phát: ' + title;
+        }
+        const dl = card.querySelector('.sample-dl-btn');
+        if (dl && url) {
+          dl.setAttribute('href', url + (url.includes('?') ? '&' : '?') + 'download=1');
+        }
+        const cmtSampleInput = card.querySelector('.cmt-sample-id');
+        if (cmtSampleInput && sampleId) {
+          cmtSampleInput.value = sampleId;
+        }
+      }
+      playAudio(url, title);
+    });
+  });
+
+  document.addEventListener('click', (ev) => {
+    const target = ev.target && ev.target.closest ? ev.target.closest('.js-play') : null;
+    if (!target) return;
+    playAudio(target.dataset.url || '', target.dataset.title || 'âm mẫu');
+  });
+
+  document.querySelectorAll('.pw-tgl').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = btn.parentElement ? btn.parentElement.querySelector('input') : null;
+      if (!input) return;
+      const hidden = input.type === 'password';
+      input.type = hidden ? 'text' : 'password';
+      btn.textContent = hidden ? 'Ẩn' : 'Hiện';
+    });
+  });
+
+  const pwReg = document.getElementById('pw-reg');
+  const pwBar = document.getElementById('pw-bar');
+  const pwTxt = document.getElementById('pw-txt');
+  if (pwReg && pwBar && pwTxt) {
+    pwReg.addEventListener('input', () => {
+      const v = pwReg.value || '';
+      let score = 0;
+      if (v.length >= 6) score += 25;
+      if (v.length >= 10) score += 25;
+      if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score += 25;
+      if (/\d|[^A-Za-z0-9]/.test(v)) score += 25;
+      pwBar.style.width = score + '%';
+      if (score <= 25) {
+        pwBar.style.background = '#b91c1c';
+        pwTxt.textContent = 'Độ mạnh: Yếu (cần tối thiểu 6 ký tự)';
+      } else if (score <= 50) {
+        pwBar.style.background = '#d97706';
+        pwTxt.textContent = 'Độ mạnh: Trung bình';
+      } else if (score <= 75) {
+        pwBar.style.background = '#0284c7';
+        pwTxt.textContent = 'Độ mạnh: Khá tốt';
+      } else {
+        pwBar.style.background = '#047857';
+        pwTxt.textContent = 'Độ mạnh: Rất mạnh';
+      }
+    });
+  }
+
+  // So sánh A/B: hỗ trợ lấy tệp ngoài hoặc từ kho cho cả A và B
+  const extUrl = { A: null, B: null };
+  const extName = { A: '', B: '' };
+  const modes = { A: 'upload', B: 'library' };
+
+  document.querySelectorAll('[data-ab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const parts = (btn.dataset.ab || '').split(':');
+      const slot = parts[0];
+      const mode = parts[1];
+      modes[slot] = mode;
+      btn.parentElement.querySelectorAll('.sb').forEach((x) => x.classList.remove('on'));
+      btn.classList.add('on');
+      const up = document.getElementById('ab-up-' + slot);
+      const lb = document.getElementById('ab-lb-' + slot);
+      if (up) up.style.display = mode === 'upload' ? 'flex' : 'none';
+      if (lb) lb.style.display = mode === 'library' ? 'flex' : 'none';
+    });
+  });
+
+  const resolveSlot = (slot) => {
+    if (modes[slot] === 'upload') {
+      return extUrl[slot] ? { url: extUrl[slot], title: 'Tệp ngoài ' + slot + ': ' + extName[slot] } : null;
+    }
+    const sel = document.getElementById('ab-sel-' + slot);
+    if (!sel || !sel.value) return null;
+    const label = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : ('Mẫu ' + slot);
+    return { url: sel.value, title: label };
+  };
+
+  ['A', 'B'].forEach((slot) => {
+    const inp = document.getElementById('ab-f-' + slot);
+    if (inp) {
+      inp.addEventListener('change', () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        if (extUrl[slot]) URL.revokeObjectURL(extUrl[slot]);
+        extUrl[slot] = URL.createObjectURL(f);
+        extName[slot] = f.name;
+      });
+    }
+    const sel = document.getElementById('ab-sel-' + slot);
+    const prevImg = document.getElementById('ab-img-' + slot);
+    if (sel && prevImg) {
+      const syncImg = () => {
+        const opt = sel.options[sel.selectedIndex];
+        if (opt && opt.dataset.img) prevImg.src = opt.dataset.img;
+      };
+      sel.addEventListener('change', syncImg);
+      syncImg();
+    }
+    const playBtn = document.getElementById('ab-p-' + slot);
+    if (playBtn) {
+      playBtn.addEventListener('click', () => {
+        const r = resolveSlot(slot);
+        if (!r) {
+          setStatus('Vui lòng chọn tệp ngoài hoặc mẫu trong kho cho Mẫu ' + slot + '.', 'err');
           return;
         }
-        runRecognition(new FormData(searchForm), '');
-      };
-      probe.onerror = () => {
-        // Để backend kiểm tra định dạng/tệp hỏng
-        runRecognition(new FormData(searchForm), '');
-      };
-    });
-  }
-
-  if (btnRetry) {
-    btnRetry.addEventListener('click', () => {
-      const token = btnRetry.dataset.queryToken || activeQueryToken;
-      const fd = token ? new FormData() : new FormData(searchForm);
-      runRecognition(fd, token);
-    });
-  }
-
-  const resFilter = document.getElementById('res-filter-family');
-  if (resFilter) {
-    resFilter.addEventListener('change', () => {
-      const f = resFilter.value;
-      document.querySelectorAll('#nearest-list > div').forEach((row) => {
-        row.classList.toggle('hidden', Boolean(f) && row.dataset.family !== f);
+        playAudio(r.url, r.title);
       });
-    });
-  }
-
-  const fbForm = document.getElementById('feedback-form');
-  if (fbForm) {
-    fbForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const sampleId = document.getElementById('fb-sample').value;
-      const expectedFamily = document.getElementById('fb-expected').value;
-      const comment = document.getElementById('fb-note').value;
-      const res = await fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query_id: activeQueryId,
-          selected_sample_id: sampleId || null,
-          expected_family: expectedFamily || null,
-          comment,
-        }),
-      });
-      const data = await res.json();
-      const done = document.getElementById('fb-done');
-      done.textContent = res.ok
-        ? `Đã ghi nhận phản hồi #${data.feedback_id} cho Query #${activeQueryId}.`
-        : (data.message || 'Không gửi được phản hồi.');
-      done.classList.remove('hidden');
-      if (res.ok) fbForm.reset();
-    });
-  }
-
-  // --- Admin ---
-  const syncBox = document.getElementById('admin-sync-status');
-  function showAdminNotice(msg, isErr = false) {
-    if (!syncBox) return;
-    syncBox.textContent = msg;
-    syncBox.className = `banner ${isErr ? 'banner-error' : 'banner-info'}`;
-    syncBox.classList.remove('hidden');
-  }
-
-  const syncBtn = document.getElementById('btn-sync-index');
-  if (syncBtn) {
-    syncBtn.addEventListener('click', async () => {
-      const res = await fetch('/api/index/rebuild', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        showAdminNotice(`Đã đồng bộ chỉ mục Python: ${data.indexed_count} mẫu hoạt động (bỏ qua ${data.skipped_count}).`);
-      } else {
-        showAdminNotice(data.message || 'Đồng bộ chỉ mục thất bại.', true);
-      }
-    });
-  }
-
-  const addSampleForm = document.getElementById('add-sample-form');
-  if (addSampleForm) {
-    addSampleForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const res = await fetch('/api/samples', {
-        method: 'POST',
-        body: new FormData(addSampleForm),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showAdminNotice(`${data.message} (ID #${data.id}). Đang tải lại danh sách...`);
-        setTimeout(() => window.location.reload(), 700);
-      } else {
-        showAdminNotice(data.message || 'Không thêm được mẫu mới.', true);
-      }
-    });
-  }
-
-  async function persistRowUpdate(row, newStatus) {
-    const id = row.dataset.id;
-    const pitch = row.dataset.pitch || 60;
-    const family = row.querySelector('.adm-family-select').value;
-    const res = await fetch(`/api/samples/${id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instrument_family: family, pitch: Number(pitch), status: newStatus }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showAdminNotice(`Đã cập nhật mẫu #${id} (${family}, ${newStatus === 'published' ? 'Công bố' : 'Đã gỡ'}) và đồng bộ chỉ mục.`);
-    } else {
-      showAdminNotice(data.message || `Lỗi cập nhật mẫu #${id}.`, true);
     }
+  });
+
+  const seqBtn = document.getElementById('ab-seq');
+  if (seqBtn) {
+    seqBtn.addEventListener('click', () => {
+      const a = resolveSlot('A');
+      const b = resolveSlot('B');
+      if (!a || !b) {
+        setStatus('Cần chọn đủ cả Mẫu A và Mẫu B trước khi phát nối tiếp.', 'err');
+        return;
+      }
+      queue = [b];
+      playAudio(a.url, a.title);
+    });
   }
 
-  document.querySelectorAll('.adm-family-select').forEach((sel) => {
-    sel.addEventListener('change', () => {
-      const row = sel.closest('tr');
-      const currentStatus = row.querySelector('.status-pill').dataset.status || 'published';
-      persistRowUpdate(row, currentStatus);
-    });
-  });
+  // Nhận diện AI: 3 trạng thái + Retry giữ query_id + Feedback
+  const aiGo = document.getElementById('ai-go');
+  const aiFile = document.getElementById('ai-f');
+  const aiSt = document.getElementById('ai-st');
+  const aiErrActions = document.getElementById('ai-err-actions');
+  const aiRetry = document.getElementById('ai-retry');
+  const aiResult = document.getElementById('ai-result');
+  const aiMatches = document.getElementById('ai-matches');
+  const aiFamFilter = document.getElementById('ai-fam-filter');
+  const fbQuery = document.getElementById('fb-query');
+  const fbSample = document.getElementById('fb-sample');
+  const fbForm = document.getElementById('fb-form');
+  const fbMsg = document.getElementById('fb-msg');
+  let lastQueryId = '';
+  let lastMatches = [];
 
-document.querySelectorAll('.btn-toggle-pub').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (btn.disabled) return;
-      const row = btn.closest('tr');
-      const pill = row.querySelector('.status-pill');
-      const nextStatus = pill.dataset.status === 'published' ? 'unpublished' : 'published';
-      const prevText = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = 'Đang lưu...';
-      try {
-        await persistRowUpdate(row, nextStatus);
-        pill.dataset.status = nextStatus;
-        pill.textContent = nextStatus === 'published' ? 'Đã công bố' : 'Đã gỡ';
-        pill.className = `${nextStatus === 'published' ? 'pill' : 'pill-off'} status-pill`;
-        btn.textContent = nextStatus === 'published' ? 'Gỡ mẫu' : 'Công bố';
-      } catch (_) {
-        btn.textContent = prevText;
-      } finally {
-        btn.disabled = false;
+  const escapeHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+
+  const renderMatches = () => {
+    if (!aiMatches) return;
+    const fam = aiFamFilter ? aiFamFilter.value : 'Tất cả';
+    const list = fam === 'Tất cả' ? lastMatches : lastMatches.filter((m) => m.family === fam);
+    if (!list.length) {
+      aiMatches.innerHTML = '<div class="alert">Chưa có kết quả phù hợp với bộ lọc hiện tại.</div>';
+      return;
+    }
+    aiMatches.innerHTML = list.map((m) => (
+      '<article class="cmt meta">' +
+        '<div class="thumb-row">' +
+          (m.imageUrl ? '<img src="' + escapeHtml(m.imageUrl) + '" alt="' + escapeHtml(m.instrumentName || m.title) + '" class="thumb-sm" loading="lazy">' : '') +
+          '<div>' +
+            '<strong>' + escapeHtml(m.title) + '</strong>' +
+            '<div class="tiny">Họ ' + escapeHtml(m.family) + ' · Cao độ ' + escapeHtml(m.pitch) + ' (' + escapeHtml(m.frequencyHz) + ' Hz) · Nguồn: ' + escapeHtml(m.source) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="row">' +
+          '<button type="button" class="btn btn-dark btn-sm js-play" data-url="' + escapeHtml(m.audioUrl) + '" data-title="' + escapeHtml(m.title) + '">▶ Phát: ' + escapeHtml(m.pitch) + '</button>' +
+        '</div>' +
+      '</article>'
+    )).join('');
+  };
+
+  if (aiFamFilter) aiFamFilter.addEventListener('change', renderMatches);
+
+  const handleAiResponse = (ok, body) => {
+    if (body && body.queryId) {
+      lastQueryId = body.queryId;
+      if (fbQuery) fbQuery.value = lastQueryId;
+    }
+    if (!ok) {
+      if (aiSt) {
+        aiSt.className = 'alert err';
+        aiSt.textContent = 'Có lỗi: ' + ((body && body.error) || 'Không thể xử lý tệp âm thanh.');
       }
+      if (aiErrActions) aiErrActions.style.display = lastQueryId ? 'flex' : 'none';
+      if (aiResult) aiResult.style.display = 'none';
+      return;
+    }
+    if (aiErrActions) aiErrActions.style.display = 'none';
+    if (aiSt) {
+      aiSt.className = 'alert ok';
+      aiSt.textContent = 'Hoàn tất phân tích (query_id: ' + lastQueryId + ').';
+    }
+    const summary = document.getElementById('ai-summary');
+    if (summary) {
+      summary.innerHTML =
+        '<strong>Nhạc cụ dự đoán: ' + escapeHtml(body.predictedInstrument) + '</strong>' +
+        ' · <span class="badge pub">Họ ' + escapeHtml(body.predictedFamily) + '</span>' +
+        ' · Cao độ: <strong>' + escapeHtml(body.detectedPitch) + '</strong>' +
+        ' · Độ tin cậy: <strong>' + escapeHtml(body.confidence) + '%</strong>' +
+        (body.timbreSummary ? '<p class="small muted" style="margin:6px 0 0">' + escapeHtml(body.timbreSummary) + '</p>' : '');
+    }
+    lastMatches = Array.isArray(body.matches) ? body.matches : [];
+    renderMatches();
+    if (fbSample) {
+      fbSample.innerHTML = lastMatches.map((m) => (
+        '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.title) + ' (' + escapeHtml(m.family) + ')</option>'
+      )).join('');
+    }
+    if (aiResult) aiResult.style.display = 'flex';
+  };
+
+  if (aiGo && aiFile) {
+    aiGo.addEventListener('click', () => {
+      const f = aiFile.files && aiFile.files[0];
+      if (!f) {
+        if (aiSt) {
+          aiSt.style.display = 'block';
+          aiSt.className = 'alert err';
+          aiSt.textContent = 'Chưa có kết quả: Vui lòng chọn tệp âm thanh trước khi phân tích.';
+        }
+        return;
+      }
+      if (aiSt) {
+        aiSt.style.display = 'block';
+        aiSt.className = 'alert';
+        aiSt.textContent = 'Đang xử lý tệp "' + f.name + '"...';
+      }
+      if (aiErrActions) aiErrActions.style.display = 'none';
+      if (aiResult) aiResult.style.display = 'none';
+
+      const readAndSend = (durationSec) => {
+        const rd = new FileReader();
+        rd.onload = () => {
+          fetch(aiGo.dataset.api || '', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+            body: JSON.stringify({
+              audioBase64: rd.result,
+              mimeType: f.type || 'audio/wav',
+              fileName: f.name,
+              durationSec: durationSec || 0,
+              csrf_token: csrf
+            })
+          })
+            .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+            .then((res) => handleAiResponse(res.ok, res.body))
+            .catch((err) => handleAiResponse(false, { error: err.message || 'Lỗi mạng', queryId: lastQueryId }));
+        };
+        rd.readAsDataURL(f);
+      };
+
+      const tmpAudio = document.createElement('audio');
+      const objUrl = URL.createObjectURL(f);
+      tmpAudio.preload = 'metadata';
+      tmpAudio.onloadedmetadata = () => {
+        const d = Number.isFinite(tmpAudio.duration) ? tmpAudio.duration : 0;
+        URL.revokeObjectURL(objUrl);
+        readAndSend(d);
+      };
+      tmpAudio.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        readAndSend(0);
+      };
+      tmpAudio.src = objUrl;
     });
-  });
-  });
+  }
+
+  if (aiRetry) {
+    aiRetry.addEventListener('click', () => {
+      if (!lastQueryId) return;
+      if (aiSt) {
+        aiSt.style.display = 'block';
+        aiSt.className = 'alert';
+        aiSt.textContent = 'Đang thử lại truy vấn đã lưu (' + lastQueryId + ')...';
+      }
+      fetch(aiRetry.dataset.api || '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ query_id: lastQueryId, csrf_token: csrf })
+      })
+        .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+        .then((res) => handleAiResponse(res.ok, res.body))
+        .catch((err) => handleAiResponse(false, { error: err.message || 'Lỗi kết nối', queryId: lastQueryId }));
+    });
+  }
+
+  if (fbForm) {
+    fbForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const qid = fbQuery ? fbQuery.value : lastQueryId;
+      const sid = fbSample ? fbSample.value : '';
+      const reasonEl = document.getElementById('fb-reason');
+      const noteEl = document.getElementById('fb-note');
+      if (!qid || !sid) {
+        if (fbMsg) {
+          fbMsg.style.display = 'block';
+          fbMsg.className = 'alert err';
+          fbMsg.textContent = 'Thiếu query_id hoặc mẫu để gửi phản hồi.';
+        }
+        return;
+      }
+      fetch(fbForm.dataset.api || '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({
+          query_id: qid,
+          sample_id: sid,
+          reason: reasonEl ? reasonEl.value : '',
+          note: noteEl ? noteEl.value : '',
+          csrf_token: csrf
+        })
+      })
+        .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+        .then((res) => {
+          if (!fbMsg) return;
+          fbMsg.style.display = 'block';
+          if (res.ok) {
+            fbMsg.className = 'alert ok';
+            fbMsg.textContent = 'Đã ghi nhận phản hồi cho truy vấn ' + qid + ' (mẫu ' + sid + ').';
+            if (noteEl) noteEl.value = '';
+          } else {
+            fbMsg.className = 'alert err';
+            fbMsg.textContent = (res.body && res.body.error) || 'Không thể gửi phản hồi.';
+          }
+        })
+        .catch((err) => {
+          if (!fbMsg) return;
+          fbMsg.style.display = 'block';
+          fbMsg.className = 'alert err';
+          fbMsg.textContent = 'Lỗi gửi phản hồi: ' + err.message;
+        });
+    });
+  }
+})();
+
+/**
+ * Shared client helper for standalone public pages & embed widget (public/assets/js/app.js).
+ */
+window.AmSacApp = {
+  setStatus: function (el, message, isError) {
+    if (!el) return;
+    el.textContent = message;
+    el.className = isError ? 'status error' : 'status';
+  },
+
+  formatSampleSummary: function (sample) {
+    return sample.title + ' (' + sample.instrumentName + ' · ' + sample.pitch + ')';
+  },
+};
