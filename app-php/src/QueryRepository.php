@@ -20,6 +20,17 @@ class QueryRepository
         $existing = $stmt->fetch();
 
         if (!$existing) {
+            if ($storedPath === '') {
+                return [
+                    'ok'          => false,
+                    'http_code'   => 404,
+                    'error_code'  => 'QUERY_NOT_FOUND',
+                    'message'     => 'Không tìm thấy bản ghi truy vấn trước đó để thử lại. Vui lòng tải lại tệp âm thanh.',
+                    'query_id'    => null,
+                    'query_token' => $queryToken,
+                ];
+            }
+
             $ins = $this->pdo->prepare(
                 "INSERT INTO analysis_queries (query_token, original_filename, stored_path, status)
                  VALUES (:token, :orig, :path, 'pending')"
@@ -32,7 +43,7 @@ class QueryRepository
             $queryId = (int) $this->pdo->lastInsertId();
         } else {
             $queryId = (int) $existing['id'];
-            $storedPath = $existing['stored_path'];
+            $storedPath = (string) $existing['stored_path'];
         }
 
         $res = $this->pythonClient->analyze($storedPath, $topK);
@@ -47,8 +58,8 @@ class QueryRepository
             );
             $upd->execute([
                 ':family' => $data['predicted_family'] ?? null,
-                ':conf'   => $data['confidence'] ?? null,
-                ':json'   => json_encode($data, JSON_UNESCAPED_UNICODE),
+                ':conf'   => isset($data['confidence']) ? (float) $data['confidence'] : null,
+                ':json'   => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 ':id'     => $queryId,
             ]);
         } else {
@@ -58,8 +69,8 @@ class QueryRepository
                  WHERE id = :id"
             );
             $upd->execute([
-                ':code' => $res['error_code'],
-                ':msg'  => $res['message'],
+                ':code' => substr((string) ($res['error_code'] ?? 'PYTHON_ERROR'), 0, 60),
+                ':msg'  => (string) ($res['message'] ?? 'Lỗi xử lý từ dịch vụ Python.'),
                 ':id'   => $queryId,
             ]);
         }
@@ -78,7 +89,7 @@ class QueryRepository
         $stmt->execute([
             ':qid'     => $queryId,
             ':sid'     => $selectedSampleId,
-            ':family'  => $expectedFamily,
+            ':family'  => ($expectedFamily !== null && $expectedFamily !== '') ? strtolower(trim($expectedFamily)) : null,
             ':comment' => $comment,
         ]);
         return (int) $this->pdo->lastInsertId();
