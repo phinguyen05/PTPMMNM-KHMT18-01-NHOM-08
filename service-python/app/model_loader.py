@@ -17,7 +17,8 @@ class ModelRegistry:
         self._lock = threading.RLock()
         self.classifier: Any = None
         self.scaler: Any = None
-        self.model_version: str = "nsynth-timbre-v1"
+        self.model_version: str = "nsynth-timbre-v2"
+        self.supported_families: List[str] = []
         self.index_vectors: np.ndarray = np.empty((0, FEATURE_DIM), dtype=np.float32)
         self.index_metadata: List[Dict[str, Any]] = []
 
@@ -40,14 +41,21 @@ class ModelRegistry:
 
             if clf_path.exists() and scaler_path.exists():
                 self.classifier = joblib.load(clf_path)
+                if hasattr(self.classifier, "n_jobs"):
+                    # Tắt đa luồng khi dự đoán từng mẫu đơn lẻ để tránh overhead khởi tạo thread pool
+                    self.classifier.n_jobs = 1
                 self.scaler = joblib.load(scaler_path)
+                self.supported_families = [str(c) for c in getattr(self.classifier, "classes_", [])]
             else:
                 self.classifier = None
                 self.scaler = None
+                self.supported_families = []
 
             if info_path.exists():
                 info = json.loads(info_path.read_text(encoding="utf-8"))
                 self.model_version = info.get("model_version", self.model_version)
+                if not self.supported_families and isinstance(info.get("classes"), list):
+                    self.supported_families = [str(c) for c in info["classes"]]
 
             self.load_index()
 

@@ -13,12 +13,16 @@ SAMPLE_DIR = ROOT_DIR / "data" / "sample"
 LIBRARY_DIR = ROOT_DIR / "app-php" / "storage" / "library"
 SEED_SQL_PATH = ROOT_DIR / "database" / "seed" / "001_nsynth_seed.sql"
 
-# --- Cấu hình tập con 4 họ nhạc cụ & thông tin ghi công ---
-TARGET_FAMILY_SOURCES = {
-    "brass": "acoustic",
-    "guitar": "acoustic",
-    "organ": "electronic",
-    "string": "acoustic",
+# --- Cấu hình tập con 6 họ nhạc cụ đơn nguồn thuần nhất & thông tin ghi công ---
+# Giữ thuần nhất 1 loại nguồn âm (acoustic hoặc electronic) trên mỗi họ giúp phân tách âm sắc rõ ràng
+# và bảo đảm mỗi họ đều có >= 3 nhạc cụ trong nsynth-valid + nsynth-test để Group Split không rò rỉ dữ liệu
+TARGET_FAMILY_SOURCES: Dict[str, Tuple[str, ...]] = {
+    "bass": ("electronic",),
+    "brass": ("acoustic",),
+    "guitar": ("acoustic",),
+    "keyboard": ("electronic",),
+    "organ": ("electronic",),
+    "string": ("acoustic",),
 }
 SOURCE_NAME = "Google Magenta NSynth"
 LICENSE_INFO = "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
@@ -26,10 +30,10 @@ LICENSE_INFO = "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
 RANDOM_SEED = 42
 MIN_MIDI_PITCH = 36
 MAX_MIDI_PITCH = 84
-MAX_TRAIN_PER_FAMILY = 260
+MAX_TRAIN_PER_FAMILY = 240
 MAX_LIBRARY_PER_FAMILY = 50
-MAX_TEST_PER_FAMILY = 90
-TEST_INSTRUMENT_RATIO = 0.25
+MAX_TEST_PER_FAMILY = 80
+TEST_INSTRUMENT_RATIO = 0.22
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
@@ -49,7 +53,7 @@ def escape_sql_string(text: str) -> str:
 def load_raw_records() -> List[dict]:
     """
     Bước 1: Đọc toàn bộ metadata từ `nsynth-valid` và `nsynth-test`,
-    chỉ giữ các mẫu thuộc 4 họ mục tiêu trong dải cao độ MIDI 36..84.
+    chỉ giữ các mẫu thuộc 7 họ mục tiêu trong dải cao độ MIDI 36..84.
     """
     records_by_key: Dict[str, dict] = {}
 
@@ -65,7 +69,8 @@ def load_raw_records() -> List[dict]:
 
             family = info.get("instrument_family_str")
             source_type = info.get("instrument_source_str")
-            if TARGET_FAMILY_SOURCES.get(family) != source_type:
+            allowed_sources = TARGET_FAMILY_SOURCES.get(family)
+            if not allowed_sources or source_type not in allowed_sources:
                 continue
 
             pitch = int(info.get("pitch", 60))
@@ -80,6 +85,7 @@ def load_raw_records() -> List[dict]:
                 "note_key": note_key,
                 "raw_rel_path": f"data/raw/{split_folder}/audio/{note_key}.wav",
                 "instrument_family": family,
+                "instrument_source": source_type,
                 "pitch": pitch,
                 "note_name": midi_to_note_name(pitch),
                 "instrument_code": str(info["instrument_str"]),
@@ -107,7 +113,7 @@ def split_by_instrument(records: List[dict], rng: random.Random) -> Tuple[List[d
     for family in TARGET_FAMILY_SOURCES:
         inst_map = grouped[family]
         all_codes = sorted(inst_map.keys())
-        num_test_insts = max(1, round(len(all_codes) * TEST_INSTRUMENT_RATIO))
+        num_test_insts = max(1, min(len(all_codes) - 2, round(len(all_codes) * TEST_INSTRUMENT_RATIO)))
 
         # Ưu tiên chọn 1 nhạc cụ có nốt Đô (C4 - MIDI 60) và nhiều cao độ vào tập test
         c4_candidates = []
@@ -189,17 +195,15 @@ def select_demo_cases(test_pool: List[dict]) -> Dict[str, List[dict]]:
       - Cặp 1: Cùng nốt Đô (C4 - MIDI 60) trên 2 nhạc cụ thuộc 2 họ khác nhau.
       - Cặp 2: 2 cao độ khác nhau (~1 quãng tám, ví dụ C4 và C5) trên cùng 1 nhạc cụ.
     """
-    # Tìm mỗi họ 1 mẫu nốt C4 (MIDI 60) có cường độ gõ trung bình (gần velocity 75)
     c4_by_family: Dict[str, dict] = {}
     sorted_by_vel = sorted(test_pool, key=lambda r: (abs(r["velocity"] - 75), r["note_key"]))
     for record in sorted_by_vel:
         if record["pitch"] == 60 and record["instrument_family"] not in c4_by_family:
             c4_by_family[record["instrument_family"]] = record
 
-    preferred_families = ("guitar", "organ", "brass", "string")
+    preferred_families = ("guitar", "organ", "keyboard", "brass", "reed", "string", "bass")
     pair_same_pitch = [c4_by_family[fam] for fam in preferred_families if fam in c4_by_family][:2]
 
-    # Tìm 1 nhạc cụ trong tập test có 2 cao độ cách nhau khoảng 1 quãng tám (12 bán cung)
     notes_by_inst: Dict[str, Dict[int, dict]] = defaultdict(dict)
     for record in sorted_by_vel:
         notes_by_inst[record["instrument_code"]].setdefault(record["pitch"], record)
@@ -242,14 +246,14 @@ def clear_generated_files(directory: Path) -> None:
 
 def export_library_and_sql(library_items: List[dict]) -> List[dict]:
     """
-    Sao chép 200 tệp thư viện sang `data/sample/library/` và `app-php/storage/library/`,
-    đồng thời sinh tệp SQL seed nạp sẵn vào bảng `audio_samples` khớp `001_init.sql`.
+    Sao chép các tệp thư viện (350 mẫu = 7 họ x 50 mẫu) sang `data/sample/library/`
+    và `app-php/storage/library/`, đồng thời sinh SQL seed cho bảng `audio_samples`.
     """
     sample_library_dir = SAMPLE_DIR / "library"
     sample_library_dir.mkdir(parents=True, exist_ok=True)
 
     sql_lines = [
-        "-- Tập lệnh nạp dữ liệu mẫu NSynth sinh tự động bởi split_dataset.py",
+        "-- Tập lệnh nạp dữ liệu mẫu NSynth (7 họ nhạc cụ) sinh tự động bởi split_dataset.py",
         f"-- Nguồn: {SOURCE_NAME} | Giấy phép: {LICENSE_INFO}",
         "SET NAMES utf8mb4;",
         "",
@@ -349,7 +353,6 @@ def main() -> int:
         print("[Lỗi] Không tìm thấy dữ liệu NSynth trong data/raw/. Hãy chạy: python scripts/download_data.py")
         return 1
 
-    # Tách tập train/test theo mã nhạc cụ (0 trùng lặp) và lấy mẫu cân bằng
     train_pool, test_pool, split_audit = split_by_instrument(all_records, rng)
     train_items = sample_balanced_records(train_pool, MAX_TRAIN_PER_FAMILY, rng)
     library_items = sample_balanced_records(train_items, MAX_LIBRARY_PER_FAMILY, rng)
@@ -360,7 +363,6 @@ def main() -> int:
     overlap = train_instruments & test_instruments
     assert len(overlap) == 0, f"Phát hiện rò rỉ dữ liệu: trùng mã nhạc cụ {overlap}"
 
-    # Dọn tệp cũ rồi xuất kho mẫu PHP, SQL seed, 4 tệp demo và metadata
     clear_generated_files(SAMPLE_DIR)
     clear_generated_files(LIBRARY_DIR)
 
@@ -368,11 +370,12 @@ def main() -> int:
     demo_manifest = export_demo_files(select_demo_cases(test_pool))
     export_subset_csv(library_entries, train_items, test_items)
 
+    families = list(TARGET_FAMILY_SOURCES.keys())
     metadata = {
         "seed": RANDOM_SEED,
         "source_name": SOURCE_NAME,
         "license_info": LICENSE_INFO,
-        "families": list(TARGET_FAMILY_SOURCES.keys()),
+        "families": families,
         "counts": {
             "train_samples": len(train_items),
             "library_published_samples": len(library_entries),
@@ -389,8 +392,8 @@ def main() -> int:
     }
     (SAMPLE_DIR / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("=== HOÀN TẤT CHUẨN BỊ TẬP CON NSYNTH ===")
-    print(f"  4 họ nhạc cụ        : {', '.join(TARGET_FAMILY_SOURCES)}")
+    print(f"=== HOÀN TẤT CHUẨN BỊ TẬP CON NSYNTH ({len(families)} HỌ NHẠC CỤ) ===")
+    print(f"  {len(families)} họ nhạc cụ        : {', '.join(families)}")
     print(f"  Tập huấn luyện      : {len(train_items)} mẫu ({len(train_instruments)} nhạc cụ)")
     print(f"  Kho thư viện (PHP)  : {len(library_entries)} mẫu -> app-php/storage/library/")
     print(f"  Tập kiểm thử lạ     : {len(test_items)} mẫu ({len(test_instruments)} nhạc cụ, trùng train = 0)")

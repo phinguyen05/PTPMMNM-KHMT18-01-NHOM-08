@@ -1,0 +1,62 @@
+{
+  "guitar": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_guitar.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 37,
+      "exact_pitch_hits": 5,
+      "pitch_shifted_notes": 2
+    }
+  },
+  "brass": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_brass.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 34,
+      "exact_pitch_hits": 2,
+      "pitch_shifted_notes": 5
+    }
+  },
+  "keyboard": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_keyboard.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 32,
+      "exact_pitch_hits": 2,
+      "pitch_shifted_notes": 5
+    }
+  },
+  "string": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_string.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 29,
+      "exact_pitch_hits": 2,
+      "pitch_shifted_notes": 5
+    }
+  },
+  "organ": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_organ.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 35,
+      "exact_pitch_hits": 7,
+      "pitch_shifted_notes": 0
+    }
+  },
+  "bass": {
+    "output_file": "data\\sample\\demo\\converted\\twinkle_as_bass.wav",
+    "note_count": 7,
+    "notes_detected": "C4 -> C4 -> G4 -> G4 -> A4 -> A4 -> G4",
+    "synthesis_stats": {
+      "available_library_pitches": 28,
+      "exact_pitch_hits": 2,
+      "pitch_shifted_notes": 5
+    }
+  }
+}

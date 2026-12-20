@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
 """
-Đánh giá mô hình phân loại và tìm kiếm âm sắc trực tiếp thông qua dịch vụ
-`app/audio_preprocess.py`, `app/model_loader.py` và `app/similarity.py`.
-
-Quy trình thực hiện:
-  1. Nạp mô hình & chỉ mục thư viện bằng đúng `ModelRegistry.load_all()` của API.
-  2. Chạy suy luận thật trên 360 mẫu thuộc 6 nhạc cụ hoàn toàn chưa xuất hiện khi train:
-     - Tính Accuracy, Macro-F1, Precision/Recall/F1 từng họ, Ma trận nhầm lẫn.
-     - Tính Top-5 Timbre Retrieval Precision@5 và độ ổn định theo 3 dải cao độ.
-  3. Kiểm chứng 4 tệp mẫu demo bảo vệ trong `data/sample/demo/`.
-  4. Xuất kết quả ra `service-python/models/evaluation_metrics.json` và `docs/evaluation-report.md`.
-
-Cách chạy:
-    python service-python/training/evaluate.py
+Đánh giá mô hình phân loại & tìm kiếm âm sắc (7 họ nhạc cụ) trên 2 kịch bản:
+  1. Tập kiểm thử phòng thu sạch (NSynth unseen instruments — 0 trùng nhạc cụ với train).
+  2. Tập kiểm thử giả lập thu micro ngoài môi trường (SNR = 15 dB, vang phòng, lọc dải micro).
+Đồng thời kiểm chứng 4 tệp mẫu demo bảo vệ và xuất `docs/evaluation-report.md`.
 """
 
 import json
@@ -28,11 +19,14 @@ SERVICE_DIR = TRAINING_DIR.parent
 ROOT_DIR = SERVICE_DIR.parent
 if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
+if str(TRAINING_DIR) not in sys.path:
+    sys.path.insert(0, str(TRAINING_DIR))
 
-from app.audio_preprocess import preprocess_and_extract  # noqa: E402
+from app.audio_preprocess import extract_timbre_features, preprocess_and_extract, validate_and_load_audio  # noqa: E402
 from app.config import FEATURE_DIM, get_models_dir  # noqa: E402
 from app.model_loader import ModelRegistry  # noqa: E402
 from app.similarity import predict_and_search  # noqa: E402
+from audio_augment import simulate_real_world_mic  # noqa: E402
 
 METADATA_PATH = ROOT_DIR / "data" / "sample" / "metadata.json"
 MODELS_DIR = get_models_dir()
@@ -40,13 +34,11 @@ REPORT_MD_PATH = ROOT_DIR / "docs" / "evaluation-report.md"
 
 
 def analyze_file_via_api_pipeline(wav_path: Path, registry: ModelRegistry, top_k: int = 5) -> dict:
-    """Chạy đúng luồng suy luận của Python API trên 1 tệp âm thanh."""
     raw_feature, _ = preprocess_and_extract(wav_path.read_bytes(), wav_path.name)
     return predict_and_search(raw_feature, registry, top_k=top_k)
 
 
 def evaluate_pitch_bands(y_true: List[str], y_pred: List[str], pitches: List[int]) -> Dict[str, dict]:
-    """Đánh giá độ ổn định của mô hình trên 3 dải cao độ: Trầm, Trung và Cao."""
     bands = [
         ("Trầm (MIDI 36-54)", 36, 54),
         ("Trung (MIDI 55-68)", 55, 68),
@@ -63,38 +55,41 @@ def evaluate_pitch_bands(y_true: List[str], y_pred: List[str], pitches: List[int
 
 
 def write_markdown_report(metrics: dict, cm: np.ndarray, title_by_id: Dict[int, str]) -> None:
-    """Xuất bảng số liệu đánh giá ra `docs/evaluation-report.md`."""
     classes = metrics["classes"]
+    noisy = metrics["noisy_mic_benchmark"]
     lines = [
-        "# Báo cáo đánh giá mô hình phân loại & so khớp âm sắc (NSynth)",
+        f"# Báo cáo đánh giá mô hình phân loại & so khớp âm sắc (NSynth — {len(classes)} họ nhạc cụ)",
         "",
         f"- **Mô hình:** `{metrics['model_name']}` (phiên bản `{metrics['model_version']}`)",
-        f"- **Đặc trưng:** `app/audio_preprocess.py` (`{metrics['feature_dim']}` chiều librosa — MFCC, Delta MFCC, Spectral Contrast/Centroid/Bandwidth/Rolloff, ZCR, RMS)",
+        f"- **Số họ nhạc cụ:** `{len(classes)}` ({', '.join(f'`{c}`' for c in classes)})",
+        f"- **Đặc trưng:** `app/audio_preprocess.py` (`{metrics['feature_dim']}` chiều — High-pass 55Hz + Khử nhiễu phổ tự thích nghi + VAD + MFCC/Delta/Contrast/Attack-vs-Sustain/HPSS/Sub-band)",
         f"- **Tập kiểm thử (nhạc cụ chưa thấy):** `{metrics['unseen_test_samples']}` mẫu từ `{metrics['unseen_test_instruments']}` nhạc cụ (trùng train: **`0`**)",
         "",
-        "## 1. Chỉ số tổng quan trên nhạc cụ chưa thấy",
+        "## 1. Chỉ số tổng quan trên nhạc cụ chưa thấy (Studio sạch vs Giả lập thu micro ồn 15 dB)",
         "",
-        "| Chỉ số | Giá trị |",
-        "| :--- | :---: |",
-        f"| **Accuracy (Độ chính xác tổng)** | **{metrics['accuracy'] * 100:.2f}%** |",
-        f"| **Macro-F1** | **{metrics['macro_f1'] * 100:.2f}%** |",
-        f"| **Top-5 Timbre Retrieval Precision@5** | **{metrics['retrieval_precision_at_5'] * 100:.2f}%** |",
+        "| Chỉ số | Phòng thu sạch (Clean) | Giả lập thu micro (SNR 15 dB + Reverb) |",
+        "| :--- | :---: | :---: |",
+        f"| **Accuracy (Độ chính xác tổng)** | **{metrics['accuracy'] * 100:.2f}%** | **{noisy['accuracy'] * 100:.2f}%** |",
+        f"| **Macro-F1** | **{metrics['macro_f1'] * 100:.2f}%** | **{noisy['macro_f1'] * 100:.2f}%** |",
+        f"| **Top-5 Timbre Retrieval Precision@5** | **{metrics['retrieval_precision_at_5'] * 100:.2f}%** | **{noisy['retrieval_precision_at_5'] * 100:.2f}%** |",
         "",
-        "## 2. Kết quả theo từng họ nhạc cụ",
+        "## 2. Kết quả theo từng họ nhạc cụ (Tập kiểm thử sạch)",
         "",
-        "| Họ nhạc cụ | Precision | Recall | F1-score | Số mẫu test |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        "| Họ nhạc cụ | Precision | Recall | F1-score | F1 (Mic ồn 15 dB) | Số mẫu test |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
     for family in classes:
         stats = metrics["per_family"][family]
+        n_stats = noisy["per_family"][family]
         lines.append(
             f"| `{family}` | {stats['precision'] * 100:.1f}% | "
-            f"{stats['recall'] * 100:.1f}% | {stats['f1'] * 100:.1f}% | {stats['support']} |"
+            f"{stats['recall'] * 100:.1f}% | {stats['f1'] * 100:.1f}% | "
+            f"{n_stats['f1'] * 100:.1f}% | {stats['support']} |"
         )
 
     lines += [
         "",
-        "## 3. Ma trận nhầm lẫn (Confusion Matrix)",
+        "## 3. Ma trận nhầm lẫn (Confusion Matrix — Tập sạch)",
         "",
         "| Thực tế \\ Dự đoán | " + " | ".join(f"`{c}`" for c in classes) + " |",
         "| :--- | " + " | ".join(":---:" for _ in classes) + " |",
@@ -141,7 +136,6 @@ def main() -> int:
         print("[Lỗi] Chưa có data/sample/metadata.json. Hãy chạy split_dataset.py trước.")
         return 1
 
-    # Bước 1: Nạp mô hình & chỉ mục bằng đúng ModelRegistry của Python API
     registry = ModelRegistry(MODELS_DIR)
     registry.load_all()
     if not registry.is_model_loaded or registry.indexed_count == 0:
@@ -157,39 +151,57 @@ def main() -> int:
     test_items = metadata["test"]
     unseen_instruments = {item["instrument_code"] for item in test_items}
 
-    # Bước 2: Đánh giá trên 360 mẫu từ 6 nhạc cụ chưa xuất hiện khi train
+    # Bước 1: Đánh giá cả 2 kịch bản (Studio sạch & Giả lập thu micro SNR = 15 dB)
     y_true: List[str] = []
-    y_pred: List[str] = []
+    y_pred_clean: List[str] = []
+    y_pred_noisy: List[str] = []
     pitches: List[int] = []
-    precision_at_5_scores: List[float] = []
+    p5_clean: List[float] = []
+    p5_noisy: List[float] = []
 
-    for item in test_items:
+    total_test = len(test_items)
+    print(f"Đang đánh giá {total_test} mẫu kiểm thử (sạch + giả lập micro 15 dB)...", flush=True)
+    for idx, item in enumerate(test_items, start=1):
         wav_path = ROOT_DIR / item["raw_rel_path"]
-        result = analyze_file_via_api_pipeline(wav_path, registry, top_k=5)
+        y_wave, sr, _ = validate_and_load_audio(wav_path.read_bytes(), wav_path.name)
+        feat_clean = extract_timbre_features(y_wave, sr)
+        res_clean = predict_and_search(feat_clean, registry, top_k=5)
+
+        rng_item = np.random.default_rng(2026 + idx)
+        y_noisy = simulate_real_world_mic(y_wave, sr, rng_item, snr_db=15.0)
+        feat_noisy = extract_timbre_features(y_noisy, sr)
+        res_noisy = predict_and_search(feat_noisy, registry, top_k=5)
 
         true_family = item["instrument_family"]
         y_true.append(true_family)
-        y_pred.append(result["predicted_family"])
+        y_pred_clean.append(res_clean["predicted_family"])
+        y_pred_noisy.append(res_noisy["predicted_family"])
         pitches.append(int(item["pitch"]))
+        p5_clean.append(sum(1 for m in res_clean["similar_samples"] if m["instrument_family"] == true_family) / 5.0)
+        p5_noisy.append(sum(1 for m in res_noisy["similar_samples"] if m["instrument_family"] == true_family) / 5.0)
 
-        matches_same_family = sum(1 for m in result["similar_samples"] if m["instrument_family"] == true_family)
-        precision_at_5_scores.append(matches_same_family / 5.0)
+        if idx % 100 == 0 or idx == total_test:
+            print(f"  [eval] Đã chấm {idx}/{total_test} mẫu", flush=True)
 
-    overall_acc = float(accuracy_score(y_true, y_pred))
-    overall_macro_f1 = float(f1_score(y_true, y_pred, average="macro", zero_division=0))
-    mean_p5 = float(np.mean(precision_at_5_scores))
-    per_class_report = classification_report(y_true, y_pred, labels=classes, output_dict=True, zero_division=0)
-    cm = confusion_matrix(y_true, y_pred, labels=classes)
-    pitch_band_stats = evaluate_pitch_bands(y_true, y_pred, pitches)
+    overall_acc = float(accuracy_score(y_true, y_pred_clean))
+    overall_macro_f1 = float(f1_score(y_true, y_pred_clean, average="macro", zero_division=0))
+    mean_p5 = float(np.mean(p5_clean))
+    per_class_clean = classification_report(y_true, y_pred_clean, labels=classes, output_dict=True, zero_division=0)
+    cm = confusion_matrix(y_true, y_pred_clean, labels=classes)
+    pitch_band_stats = evaluate_pitch_bands(y_true, y_pred_clean, pitches)
 
-    print("=== KẾT QUẢ ĐÁNH GIÁ QUA ĐÚNG PIPELINE PYTHON API ===")
-    print(f"  Mô hình         : {model_info.get('model_name', 'unknown')} ({registry.model_version})")
-    print(f"  Số mẫu kiểm thử : {len(test_items)} mẫu ({len(unseen_instruments)} nhạc cụ, trùng train = 0)")
-    print(f"  Accuracy        : {overall_acc * 100:.2f}%")
-    print(f"  Macro-F1        : {overall_macro_f1 * 100:.2f}%")
-    print(f"  Retrieval P@5   : {mean_p5 * 100:.2f}%\n")
+    noisy_acc = float(accuracy_score(y_true, y_pred_noisy))
+    noisy_macro_f1 = float(f1_score(y_true, y_pred_noisy, average="macro", zero_division=0))
+    noisy_mean_p5 = float(np.mean(p5_noisy))
+    per_class_noisy = classification_report(y_true, y_pred_noisy, labels=classes, output_dict=True, zero_division=0)
 
-    # Bước 3: Kiểm chứng 4 tệp mẫu demo bảo vệ
+    print(f"=== KẾT QUẢ ĐÁNH GIÁ QUA ĐÚNG PIPELINE PYTHON API ({len(classes)} HỌ NHẠC CỤ) ===")
+    print(f"  Mô hình            : {model_info.get('model_name', 'unknown')} ({registry.model_version})")
+    print(f"  Số mẫu kiểm thử    : {len(test_items)} mẫu ({len(unseen_instruments)} nhạc cụ, trùng train = 0)")
+    print(f"  [Sạch]   Accuracy  : {overall_acc * 100:.2f}% | Macro-F1: {overall_macro_f1 * 100:.2f}% | P@5: {mean_p5 * 100:.2f}%")
+    print(f"  [Mic ồn] Accuracy  : {noisy_acc * 100:.2f}% | Macro-F1: {noisy_macro_f1 * 100:.2f}% | P@5: {noisy_mean_p5 * 100:.2f}%\n")
+
+    # Bước 2: Kiểm chứng 4 tệp mẫu demo bảo vệ
     print("--- Kiểm chứng 4 tệp mẫu demo bảo vệ ---")
     demo_results: Dict[str, List[dict]] = {}
     for case_key, items in metadata["demo"].items():
@@ -214,7 +226,7 @@ def main() -> int:
                 "top3_matches": result["similar_samples"],
             })
 
-    # Bước 4: Xuất báo cáo JSON và Markdown
+    # Bước 3: Xuất JSON & Markdown
     metrics_payload = {
         "model_version": registry.model_version,
         "model_name": model_info.get("model_name", type(registry.classifier).__name__),
@@ -228,12 +240,26 @@ def main() -> int:
         "retrieval_precision_at_5": round(mean_p5, 4),
         "per_family": {
             fam: {
-                "precision": round(float(per_class_report[fam]["precision"]), 4),
-                "recall": round(float(per_class_report[fam]["recall"]), 4),
-                "f1": round(float(per_class_report[fam]["f1-score"]), 4),
-                "support": int(per_class_report[fam]["support"]),
+                "precision": round(float(per_class_clean[fam]["precision"]), 4),
+                "recall": round(float(per_class_clean[fam]["recall"]), 4),
+                "f1": round(float(per_class_clean[fam]["f1-score"]), 4),
+                "support": int(per_class_clean[fam]["support"]),
             }
             for fam in classes
+        },
+        "noisy_mic_benchmark": {
+            "snr_db": 15.0,
+            "accuracy": round(noisy_acc, 4),
+            "macro_f1": round(noisy_macro_f1, 4),
+            "retrieval_precision_at_5": round(noisy_mean_p5, 4),
+            "per_family": {
+                fam: {
+                    "precision": round(float(per_class_noisy[fam]["precision"]), 4),
+                    "recall": round(float(per_class_noisy[fam]["recall"]), 4),
+                    "f1": round(float(per_class_noisy[fam]["f1-score"]), 4),
+                }
+                for fam in classes
+            },
         },
         "confusion_matrix": {"labels": classes, "matrix": cm.tolist()},
         "pitch_band_accuracy": pitch_band_stats,
