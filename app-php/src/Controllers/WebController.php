@@ -55,6 +55,9 @@ final class WebController
         if ($route === 'api_ai_retry' && $method === 'POST') {
             $this->handleApiAiRetry();
         }
+        if ($route === 'api_ai_convert' && $method === 'POST') {
+            $this->handleApiAiConvert();
+        }
         if ($route === 'api_feedback' && $method === 'POST') {
             $this->handleApiFeedback();
         }
@@ -277,6 +280,33 @@ final class WebController
             AppHelper::jsonResponse($result);
         } catch (Throwable $ex) {
             AppHelper::jsonResponse(['error' => $ex->getMessage(), 'queryId' => $queryId], 502);
+        }
+    }
+
+    private function handleApiAiConvert(): void
+    {
+        if (!$this->auth->isRegisteredUser()) {
+            AppHelper::jsonResponse(['error' => 'Tài khoản Khách không có quyền dùng Chuyển đổi nhạc cụ AI. Vui lòng đăng nhập tài khoản.'], 403);
+        }
+        $body = AppHelper::readJsonBody();
+        if (!AppHelper::csrfValid(AppHelper::requestCsrfToken($body))) {
+            AppHelper::jsonResponse(['error' => 'Phiên làm việc không hợp lệ (CSRF).'], 403);
+        }
+        if (empty($body['audioBase64'])) {
+            AppHelper::jsonResponse(['error' => 'Thiếu tệp giai điệu đầu vào để chuyển đổi.'], 400);
+        }
+        $targetFamily = trim((string) ($body['targetFamily'] ?? 'guitar'));
+        try {
+            $result = $this->classifier->convertMelody(
+                (string) $body['audioBase64'],
+                (string) ($body['mimeType'] ?? 'audio/wav'),
+                (string) ($body['fileName'] ?? 'melody.wav'),
+                $targetFamily
+            );
+            $this->analytics->track('aiSearches');
+            AppHelper::jsonResponse($result);
+        } catch (Throwable $ex) {
+            AppHelper::jsonResponse(['error' => $ex->getMessage()], 502);
         }
     }
 
