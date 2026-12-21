@@ -407,6 +407,223 @@
         });
     });
   }
+
+  // --- Thu âm trực tiếp từ Micro (Web Audio API -> PCM 16kHz WAV -> POST api_ai_recognize) ---
+  const micBtn = document.getElementById('ai-mic-btn');
+  const micTimer = document.getElementById('ai-mic-timer');
+  const encodePcmWavBase64 = (chunks, inputSr, targetSr) => {
+    let totalLen = 0;
+    for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+    const ratio = inputSr / targetSr;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const resampled = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(merged.length - 1, Math.floor(i * ratio));
+      resampled[i] = merged[idx];
+    }
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const view = new DataView(buf);
+    const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + outLen * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetSr, true);
+    view.setUint32(28, targetSr * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, outLen * 2, true);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, resampled[i]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return { base64: 'data:audio/wav;base64,' + btoa(bin), durationSec: outLen / targetSr };
+  };
+
+  if (micBtn) {
+    let micState = null;
+    const stopAndAnalyzeMic = () => {
+      if (!micState) return;
+      const st = micState;
+      micState = null;
+      clearInterval(st.tick);
+      clearTimeout(st.autoStop);
+      try { st.proc.disconnect(); st.src.disconnect(); st.ctx.close(); } catch (_) {}
+      try { st.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      micBtn.textContent = '🎙 Bắt đầu thu Micro';
+      if (!st.chunks.length) {
+        if (micTimer) micTimer.textContent = 'Không thu được dữ liệu âm thanh.';
+        return;
+      }
+      const wav = encodePcmWavBase64(st.chunks, st.sampleRate, 16000);
+      if (micTimer) micTimer.textContent = 'Đã thu ' + wav.durationSec.toFixed(2) + 's — đang gửi AI phân tích...';
+      if (aiSt) {
+        aiSt.style.display = 'block';
+        aiSt.className = 'alert';
+        aiSt.textContent = 'Đang lọc nhiễu micro & nhận dạng âm sắc (' + wav.durationSec.toFixed(2) + 's)...';
+      }
+      if (aiErrActions) aiErrActions.style.display = 'none';
+      if (aiResult) aiResult.style.display = 'none';
+      fetch(micBtn.dataset.api || '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({
+          audioBase64: wav.base64,
+          mimeType: 'audio/wav',
+          fileName: 'mic_recording.wav',
+          durationSec: Math.min(4.9, wav.durationSec),
+          csrf_token: csrf
+        })
+      })
+        .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+        .then((res) => {
+          if (micTimer) micTimer.textContent = res.ok ? 'Hoàn tất phân tích từ micro.' : 'Phân tích thất bại.';
+          handleAiResponse(res.ok, res.body);
+        })
+        .catch((err) => handleAiResponse(false, { error: err.message || 'Lỗi kết nối', queryId: lastQueryId }));
+    };
+
+    micBtn.addEventListener('click', () => {
+      if (micState) {
+        stopAndAnalyzeMic();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (aiSt) {
+          aiSt.className = 'alert err';
+          aiSt.textContent = 'Trình duyệt không hỗ trợ thu micro (hãy mở bằng http://localhost hoặc HTTPS).';
+        }
+        return;
+      }
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const chunks = [];
+        proc.onaudioprocess = (e) => {
+          chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        const startedAt = Date.now();
+        micBtn.textContent = '⏹ Dừng & Phân tích ngay';
+        const tick = setInterval(() => {
+          const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
+          if (micTimer) micTimer.textContent = 'Đang thu âm... ' + sec + 's / 4.5s';
+        }, 100);
+        const autoStop = setTimeout(stopAndAnalyzeMic, 4500);
+        micState = { stream, ctx, src, proc, chunks, sampleRate: ctx.sampleRate || 44100, tick, autoStop };
+      }).catch((err) => {
+        if (aiSt) {
+          aiSt.className = 'alert err';
+          aiSt.textContent = 'Không thể truy cập micro: ' + (err.message || 'Người dùng từ chối quyền micro.');
+        }
+      });
+    });
+  }
+
+  // --- Chuyển giai điệu sang họ nhạc cụ khác (POST api_ai_convert -> Python POST /convert) ---
+  const convGo = document.getElementById('conv-go');
+  const convFile = document.getElementById('conv-file');
+  const convFamily = document.getElementById('conv-family');
+  const convSt = document.getElementById('conv-st');
+  const convResult = document.getElementById('conv-result');
+  const convSummary = document.getElementById('conv-summary');
+  const convAudio = document.getElementById('conv-audio');
+  const convDownload = document.getElementById('conv-download');
+
+  if (convGo && convFile) {
+    convGo.addEventListener('click', () => {
+      const f = convFile.files && convFile.files[0];
+      if (!f) {
+        if (convSt) {
+          convSt.style.display = 'block';
+          convSt.className = 'alert err';
+          convSt.textContent = 'Vui lòng chọn tệp giai điệu trước khi chuyển đổi.';
+        }
+        return;
+      }
+      const targetFam = convFamily ? convFamily.value : 'guitar';
+      if (convSt) {
+        convSt.style.display = 'block';
+        convSt.className = 'alert';
+        convSt.textContent = 'Đang tách chuỗi nốt (pYIN) và tổng hợp sang họ ' + targetFam + '...';
+      }
+      if (convResult) convResult.style.display = 'none';
+
+      const rd = new FileReader();
+      rd.onload = () => {
+        fetch(convGo.dataset.api || '', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+          body: JSON.stringify({
+            audioBase64: rd.result,
+            mimeType: f.type || 'audio/wav',
+            fileName: f.name,
+            targetFamily: targetFam,
+            csrf_token: csrf
+          })
+        })
+          .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+          .then((res) => {
+            if (!res.ok) {
+              if (convSt) {
+                convSt.className = 'alert err';
+                convSt.textContent = 'Có lỗi: ' + ((res.body && res.body.error) || 'Không thể chuyển đổi giai điệu.');
+              }
+              return;
+            }
+            const b = res.body;
+            const noteSeq = Array.isArray(b.notes) ? b.notes.map((n) => n.note_name).join(' → ') : '';
+            if (convSt) {
+              convSt.className = 'alert ok';
+              convSt.textContent = 'Chuyển đổi thành công sang ' + (b.targetLabel || targetFam) + ' (' + (b.noteCount || 0) + ' nốt)!';
+            }
+            if (convSummary) {
+              convSummary.innerHTML =
+                '<strong>Nhạc cụ đích: ' + escapeHtml(b.targetLabel || targetFam) + '</strong>' +
+                ' · Số nốt tách được: <strong>' + escapeHtml(b.noteCount) + '</strong>' +
+                ' · Thời lượng: <strong>' + escapeHtml(b.outputDurationSeconds) + 's</strong>' +
+                (noteSeq ? '<p class="small muted" style="margin:6px 0 0">Chuỗi nốt MIDI: <code>' + escapeHtml(noteSeq) + '</code></p>' : '');
+            }
+            const dataUrl = 'data:' + (b.audioMimeType || 'audio/wav') + ';base64,' + (b.audioBase64 || '');
+            if (convAudio) {
+              convAudio.src = dataUrl;
+              convAudio.load();
+            }
+            if (convDownload) {
+              convDownload.href = dataUrl;
+              convDownload.download = 'converted_' + targetFam + '.wav';
+            }
+            if (convResult) convResult.style.display = 'flex';
+          })
+          .catch((err) => {
+            if (convSt) {
+              convSt.className = 'alert err';
+              convSt.textContent = 'Lỗi kết nối: ' + err.message;
+            }
+          });
+      };
+      rd.readAsDataURL(f);
+    });
+  }
 })();
 
 /**
