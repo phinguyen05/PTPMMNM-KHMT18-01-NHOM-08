@@ -6,27 +6,32 @@ declare(strict_types=1);
  * Bootstrap, cấu hình chung, hàm tiện ích và StorageManager cho app-php/app.
  */
 
-// Nạp biến môi trường từ .env (nếu có) mà không ghi đè biến đã đặt sẵn trên hệ thống.
+// Nạp biến môi trường từ .env ở thư mục gốc repo và app-php/.env (không ghi đè biến đã đặt sẵn).
 (static function (): void {
-    $envPath = dirname(__DIR__) . '/.env';
-    if (!is_file($envPath)) {
-        return;
-    }
-    $lines = @file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    if (!is_array($lines)) {
-        return;
-    }
-    foreach ($lines as $line) {
-        $trimmed = trim($line);
-        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($trimmed, '=')) {
+    $candidates = [
+        dirname(__DIR__, 2) . '/.env',
+        dirname(__DIR__) . '/.env',
+    ];
+    foreach ($candidates as $envPath) {
+        if (!is_file($envPath)) {
             continue;
         }
-        [$key, $value] = explode('=', $trimmed, 2);
-        $key = trim($key);
-        $value = trim($value, " \t\n\r\0\x0B\"'");
-        if ($key !== '' && getenv($key) === false) {
-            putenv("{$key}={$value}");
-            $_ENV[$key] = $value;
+        $lines = @file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (!is_array($lines)) {
+            continue;
+        }
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($trimmed, '=')) {
+                continue;
+            }
+            [$key, $value] = explode('=', $trimmed, 2);
+            $key = trim($key);
+            $value = trim($value, " \t\n\r\0\x0B\"'");
+            if ($key !== '' && getenv($key) === false) {
+                putenv("{$key}={$value}");
+                $_ENV[$key] = $value;
+            }
         }
     }
 })();
@@ -54,6 +59,18 @@ final class AppConfig
     public static function geminiApiKey(): string
     {
         return trim((string) getenv('GEMINI_API_KEY'));
+    }
+
+    public static function pythonServiceUrl(): string
+    {
+        $url = trim((string) getenv('PYTHON_SERVICE_URL'));
+        return rtrim($url !== '' ? $url : 'http://127.0.0.1:8000', '/');
+    }
+
+    public static function pythonTimeoutSeconds(): int
+    {
+        $val = (int) getenv('PYTHON_TIMEOUT_SECONDS');
+        return $val > 0 ? $val : 20;
     }
 
     public static function adminEmailEnv(): string

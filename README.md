@@ -1,199 +1,196 @@
-# Hệ thống Tìm kiếm & Nhận dạng Nhạc cụ từ Nốt đơn (Instrument Sound Finder)
+# Hệ thống Tìm kiếm, Nhận dạng & Chuyển đổi Nhạc cụ (Instrument Sound Finder — Âm Sắc Studio)
 
 Kho lưu trữ Bài tập lớn học phần **Phát triển Phần mềm Mã nguồn mở** — **Nhóm 08 (Lớp KHMT18-01)**.
 
----
-
-## 1. Giới thiệu & Chức năng chính
-
-**Instrument Sound Finder** là ứng dụng web mã nguồn mở cho phép nhận dạng họ nhạc cụ dựa trên **âm sắc (timbre)** từ một đoạn ghi âm nốt đơn lẻ ($\le 5$ giây) và truy xuất các mẫu âm thanh tương đồng nhất trong thư viện.
-
-### Đối tượng người dùng
-* **Người học nhạc / Người biên soạn âm thanh:** Tải lên một nốt nhạc đơn lẻ để nhận diện họ nhạc cụ, nghe đối chiếu trực tiếp hai âm mẫu (A → B) và lọc kho mẫu theo họ nhạc cụ hoặc cao độ MIDI.
-* **Người phụ trách thư viện âm thanh (Quản trị viên):** Thêm mẫu âm mới, chỉnh sửa nhãn họ/cao độ, công bố hoặc gỡ mẫu khỏi hệ thống tìm kiếm và theo dõi phản hồi từ người dùng.
-* **Nhà phát triển bên thứ ba:** Nhúng trực tiếp trình nhận dạng và nghe thử nốt đơn vào trang web khác thông qua `<iframe>`.
-
-### Năm nhóm chức năng chính
-1. **Quản lý thư viện âm thanh (`/?page=admin`):** Nhập mẫu âm mới (`.wav`, `.mp3`, `.ogg`, `.flac`), gán nhãn họ nhạc cụ, cao độ MIDI, nguồn và giấy phép; chỉnh sửa nhãn, chuyển trạng thái `published` / `unpublished` và đồng bộ tức thì chỉ mục tìm kiếm sang dịch vụ Python.
-2. **Duyệt và nghe kho mẫu (`/?page=browse`):** Lọc danh sách mẫu theo họ nhạc cụ và cao độ MIDI, xem thông tin nguồn/giấy phép, chọn 2 mẫu bất kỳ (Mẫu A và Mẫu B) để nghe từng mẫu hoặc phát nối tiếp so sánh.
-3. **Tìm và nhận dạng từ một nốt (`/?page=search`):** Kiểm tra hợp lệ tệp âm thanh ($\le 5$ giây, khai báo điều kiện sử dụng), gọi dịch vụ Python phân loại họ nhạc cụ và trả về Top-5 mẫu âm sắc gần nhất kèm cơ chế **Thử lại** chống trùng bản ghi khi dịch vụ gián đoạn.
-4. **Xem chi tiết kết quả & Phản hồi:** Nghe thử các mẫu gợi ý, lọc kết quả theo họ nhạc cụ, xem độ tương đồng, thông tin ghi công và gửi phản hồi khi kết quả chưa phù hợp (lưu kèm `query_id` và `sample_id`).
-5. **Trình nghe nhúng độc lập (`/embed/index.html`):** Widget gọn nhẹ nhúng qua `<iframe>` cho phép gửi một nốt đơn và phát trực tiếp các âm mẫu tương đồng trả về.
-
-### Kiến trúc hệ thống
-```text
-[Người dùng / Trình duyệt]
-        │  HTTP / HTML / JSON
-        ▼
-[Ứng dụng Web PHP 8.2+] ◄──── SQL (PDO) ────► [CSDL MySQL 8.0 & Kho tệp WAV]
-        │  REST API (JSON / Multipart)
-        ▼
-[Dịch vụ Python FastAPI] ──► Librosa (104 đặc trưng) + ExtraTrees + Cosine Similarity
-```
+Ứng dụng web mã nguồn mở kết hợp **PHP 8.2+** và dịch vụ AI **Python FastAPI (`nsynth-timbre-v2`)**, cho phép:
+- Nhận dạng **6 họ nhạc cụ** (`bass`, `brass`, `guitar`, `keyboard`, `organ`, `string`) từ nốt đơn (file tải lên hoặc **thu trực tiếp bằng micro ngoài môi trường** có lọc nhiễu tự thích nghi).
+- Đo cao độ nốt nhạc (`pYIN`) và truy xuất **Top-5 mẫu âm sắc gần nhất** trong kho 300 mẫu NSynth.
+- **Chuyển giai điệu một đoạn nhạc/bài hát sang các họ nhạc cụ khác** (`POST /convert`).
 
 ---
 
-## 2. Môi trường thử nghiệm & Yêu cầu phần mềm
+## 1. Hướng dẫn Cài đặt & Chạy nhanh dự án
 
-Hệ thống đã được cài đặt và kiểm thử ổn định trên hai môi trường:
-* **Máy thử nghiệm 1 (Windows):** Windows 11, CPU Intel Core i5/i7, RAM 8–16 GB; PHP `8.2.x` (XAMPP), Python `3.12`, MySQL `8.0` / MariaDB `10.4+`.
-* **Máy thử nghiệm 2 (Linux):** Ubuntu `22.04` / `24.04` LTS; PHP `8.2+` (`php-cli`, `php-mysql`, `php-curl`), Python `3.10+` (`python3-venv`, `libsndfile1`), MySQL Server `8.0+`.
-
----
-
-## 3. Hướng dẫn Cài đặt & Chạy ứng dụng
+### Yêu cầu môi trường
+- **Windows:** Windows 10/11, **Python 3.10+**, **XAMPP (PHP 8.2+ & MySQL/MariaDB)**.
+- **Ubuntu / Linux:** PHP `8.2+` (`php-cli`, `php-mysql`, `php-curl`, `php-mbstring`), Python `3.10+` (`python3-venv`, `libsndfile1`), MySQL `8.0+`.
 
 ### Bước 1: Tải mã nguồn và tạo tệp cấu hình `.env`
-```bash
+```powershell
 git clone https://github.com/phinguyen05/PTPMMNM-KHMT18-01-NHOM-08.git
 cd PTPMMNM-KHMT18-01-NHOM-08
-cp .env.example .env
+copy .env.example .env    # Trên Linux dùng: cp .env.example .env
 ```
-Mở tệp `.env` và điều chỉnh thông số kết nối MySQL phù hợp với máy của bạn (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`).
+Mở `.env` chỉnh thông số MySQL (`DB_HOST`, `DB_USER`, `DB_PASS`) nếu dùng REST API `/api/...` (mặc định `PYTHON_SERVICE_URL=http://127.0.0.1:8000`).
 
-### Bước 2: Cài đặt thư viện Python và huấn luyện mô hình
-
-* **Trên Windows (PowerShell):**
+### Bước 2: Cài đặt Python & Huấn luyện mô hình AI (`nsynth-timbre-v2`)
+- **Trên Windows (PowerShell):**
   ```powershell
   python -m venv service-python\.venv
-  .\service-python\.venv\Scripts\Activate.ps1
-  pip install --upgrade pip
-  pip install -r service-python\requirements.txt
+  .\service-python\.venv\Scripts\python.exe -m pip install --upgrade pip
+  .\service-python\.venv\Scripts\python.exe -m pip install -r service-python\requirements.txt
 
-  # Tải tập con NSynth (nếu chưa có data/raw), chia tập và huấn luyện mô hình
-  if (-not (Test-Path "data\raw\nsynth-test\examples.json")) { python scripts\download_data.py }
-  python service-python\training\split_dataset.py
-  python service-python\training\train.py
+  # Tải tập con NSynth (nếu chưa có data/raw), chia 6 họ và huấn luyện mô hình
+  if (-not (Test-Path "data\raw\nsynth-test\examples.json")) { .\service-python\.venv\Scripts\python.exe scripts\download_data.py }
+  .\service-python\.venv\Scripts\python.exe service-python\training\split_dataset.py
+  .\service-python\.venv\Scripts\python.exe -u service-python\training\train.py
   ```
-
-* **Trên Ubuntu / Linux:**
+- **Trên Ubuntu / Linux:**
   ```bash
-  sudo apt update
-  sudo apt install -y php-cli php-mysql php-curl php-mbstring mysql-server python3-venv libsndfile1
-  chmod +x scripts/*.sh
-  ./scripts/setup.sh
-
+  sudo apt update && sudo apt install -y php-cli php-mysql php-curl php-mbstring mysql-server python3-venv libsndfile1
+  chmod +x scripts/*.sh && ./scripts/setup.sh
   source service-python/.venv/bin/activate
   [ -f data/raw/nsynth-test/examples.json ] || python scripts/download_data.py
   python service-python/training/split_dataset.py
-  python service-python/training/train.py
+  python -u service-python/training/train.py
   ```
 
-### Bước 3: Khởi tạo cơ sở dữ liệu MySQL và nạp 200 mẫu NSynth
+### Bước 3: Khởi chạy ứng dụng (mở 2 cửa sổ Terminal song song)
 
-* **Trên Windows (PowerShell — đảm bảo MySQL trong XAMPP đang chạy ở cổng `3306`):**
-  ```powershell
-  C:\xampp\mysql\bin\mysql.exe -u root < database\migrations\001_init.sql
-  C:\xampp\mysql\bin\mysql.exe -u root instrument_sound_finder < database\seed\001_nsynth_seed.sql
-  ```
-
-* **Trên Ubuntu / Linux:**
-  ```bash
-  ./scripts/import_nsynth.sh
-  ```
-
-### Bước 4: Khởi chạy ứng dụng (2 cửa sổ Terminal)
-
-* **Terminal 1 — Dịch vụ Python FastAPI (`http://127.0.0.1:8000`):**
+- **Terminal 1 — Dịch vụ Python AI FastAPI (`http://127.0.0.1:8000`):**
   ```powershell
   cd service-python
-  .\.venv\Scripts\Activate.ps1   # Trên Linux dùng: source .venv/bin/activate
-  uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+  .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+  # Trên Linux: source .venv/bin/activate && uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
   ```
-
-* **Terminal 2 — Máy chủ Web PHP (`http://127.0.0.1:8080`):**
+- **Terminal 2 — Máy chủ Web PHP (`http://localhost:8083`):**
   ```powershell
-  cd app-php\public
-  C:\xampp\php\php.exe -S 127.0.0.1:8080 index.php   # Trên Linux dùng: php -S 127.0.0.1:8080 index.php
+  # Windows (XAMPP — nhớ truyền kèm app-php/public/index.php ở cuối)
+  C:\xampp\php\php.exe -S localhost:8083 -t app-php/public app-php/public/index.php
+  # Trên Linux: php -S 127.0.0.1:8083 -t app-php/public app-php/public/index.php
   ```
 
-* **Đường dẫn truy cập trên trình duyệt:**
-  * Kiểm tra trạng thái liên dịch vụ: `http://127.0.0.1:8080/api/health`
-  * Nhận dạng nốt đơn: `http://127.0.0.1:8080/?page=search`
-  * Duyệt & so sánh kho mẫu: `http://127.0.0.1:8080/?page=browse`
-  * Quản trị thư viện: `http://127.0.0.1:8080/?page=admin`
-  * Trang minh họa nhúng iframe: `http://127.0.0.1:8080/embed/demo-host.html`
+- **Truy cập trên trình duyệt:**
+  - **Trang web chính:** `http://localhost:8083` *(đăng ký/đăng nhập thành viên để mở khóa Nhận diện AI, Thu Micro, Chuyển đổi nhạc cụ và So sánh A/B)*
+  - **Nhận diện AI, Thu Micro & Chuyển giai điệu:** `http://localhost:8083/index.php?route=search`
+  - **Giao diện test API trực quan (Swagger UI):** `http://127.0.0.1:8000/docs`
+  - **Kiểm tra trạng thái AI (6 họ, 300 mẫu):** `http://127.0.0.1:8000/health`
+  - **Trình nghe nhúng iframe:** `http://localhost:8083/embed/demo-host.html`
 
-### Bước 5: Chạy kiểm thử tự động
+### Bước 4: (Tùy chọn) Nạp CSDL MySQL cho REST API `/api/...`
+Khi cần dùng nhóm endpoint `/api/samples`, `/api/analyze`, `/api/convert`, `/api/index/rebuild` kết nối MySQL (đảm bảo MySQL đang chạy ở cổng `3306`):
 ```powershell
-cd service-python
-.\.venv\Scripts\python.exe -m pytest -v   # Trên Linux có thể chạy: ./scripts/run_tests.sh
+# Windows (XAMPP)
+C:\xampp\mysql\bin\mysql.exe -u root < database\migrations\001_init.sql
+C:\xampp\mysql\bin\mysql.exe -u root instrument_sound_finder < database\seed\001_nsynth_seed.sql
+
+# Linux: ./scripts/import_nsynth.sh
+```
+
+### Bước 5: Chạy kiểm thử tự động & script demo AI
+```powershell
+# 1. Bộ kiểm thử tự động Python AI & FastAPI (8 test)
+cd service-python; .\.venv\Scripts\python.exe -m pytest -v; cd ..
+
+# 2. Bộ kiểm thử tự động PHP (12 test)
+C:\xampp\php\php.exe app-php\tests\run_tests.php
+
+# 3. Chạy thử nhanh 4 kịch bản AI (/health, /analyze sạch, /analyze mic ồn 15dB, /convert)
+.\service-python\.venv\Scripts\python.exe -u service-python\training\demo_all_ai.py
+
+# 4. Đánh giá lại mô hình & sinh 6 bản demo chuyển giai điệu Twinkle Twinkle
+.\service-python\.venv\Scripts\python.exe -u service-python\training\evaluate.py
+.\service-python\.venv\Scripts\python.exe -u service-python\training\demo_melody_transfer.py
 ```
 
 ---
 
-## 4. Dữ liệu, Mô hình & Đánh giá hiệu năng
+## 2. Chức năng chính & Kiến trúc hệ thống
 
-### 4.1. Nguồn dữ liệu, thư viện bên thứ ba và giấy phép
-* **Dữ liệu âm thanh:** Tập con trích xuất từ **Google Magenta NSynth Dataset** (`nsynth-test`, phiên bản v2.3.3), phát hành theo giấy phép **Creative Commons Attribution 4.0 International (CC BY 4.0)**.
-  * Gồm **4 họ nhạc cụ** (`brass`, `guitar`, `organ`, `string`) trong dải cao độ MIDI `36–84` (C2–C6).
-  * Phân chia tách biệt theo mã nhạc cụ (`instrument_code`, không rò rỉ nhạc cụ giữa các tập): **1.040 mẫu** huấn luyện (16 nhạc cụ), **200 mẫu** thư viện chuẩn (50 mẫu/họ lưu tại `app-php/storage/library/`) và **360 mẫu** kiểm thử độc lập (6 nhạc cụ chưa từng xuất hiện khi huấn luyện).
-* **Thư viện mã nguồn mở sử dụng:**
-  * Python: `FastAPI` (MIT), `Uvicorn` (BSD-3-Clause), `Librosa` (ISC), `SoundFile` (BSD-3-Clause), `NumPy` (BSD-3-Clause), `Scikit-learn` (BSD-3-Clause), `Joblib` (BSD-3-Clause), `Pytest` (MIT).
-  * PHP & CSDL: `PHP 8.2` (PHP License 3.01), `MySQL 8.0` / `MariaDB` (GPLv2).
-* **Giấy phép dự án:** Mã nguồn của nhóm được phát hành theo giấy phép **MIT** (xem tệp `LICENSE` và chi tiết ghi công tại `docs/licenses-and-sources.md`).
+### Các nhóm chức năng chính
+1. **Nhận dạng nhạc cụ từ nốt đơn (`/?route=search`, `POST /analyze`):** Phân loại 6 họ nhạc cụ (`bass`, `brass`, `guitar`, `keyboard`, `organ`, `string`), ước lượng cao độ MIDI/tên nốt (`pYIN`), trả Top-5 mẫu âm sắc gần nhất kèm cơ chế **Thử lại** giữ nguyên `query_id` và gửi phản hồi chất lượng.
+2. **Thu âm trực tiếp ngoài môi trường (Micro trình duyệt):** Thu âm WAV 16kHz trực tiếp bằng Web Audio API; phía Python tự động lọc thông cao `55 Hz`, khử nhiễu phổ Wiener tự thích nghi (kiểm tra `Spectral Flatness` để không làm méo âm sạch), cắt vùng hoạt động (VAD) và cảnh báo khi độ tin cậy thấp.
+3. **Chuyển giai điệu bài hát sang họ nhạc cụ khác (`POST /convert`):** Tách chuỗi nốt MIDI từ đoạn giai điệu đơn âm ($\le 30\text{s}$) bằng `pYIN + Median Filter + Spectral Flux Onset Detection`, sau đó tổng hợp lại bằng kho 300 mẫu NSynth của họ đích (`Phase Vocoder Pitch Shift` có cache + đường bao `ADSR` + `Overlap-Add`).
+4. **Duyệt kho mẫu & So sánh A/B (`/?route=library`, `/?route=compare`):** Lọc kho mẫu theo họ/cao độ, nghe trực tiếp và phát nối tiếp so sánh Mẫu A → Mẫu B.
+5. **Quản trị & Đóng góp (`/?route=contribute`, `/?route=admin`):** Phân quyền Khách / Thành viên / Admin, duyệt đóng góp, quản lý bình luận/phản hồi và đồng bộ chỉ mục tìm kiếm Python (`/api/index/rebuild`).
+6. **Trình nghe nhúng độc lập (`/embed/index.html`):** Nhúng qua `<iframe>` vào bất kỳ trang web bên thứ ba nào.
 
-### 4.2. Đặc trưng âm sắc & Mô hình học máy
-* **Tiền xử lý:** Tín hiệu đầu vào được chuyển về âm thanh đơn kênh (`mono`), tần số lấy mẫu `16.000 Hz`, kiểm tra độ dài tối đa `5` giây.
-* **Trích xuất 104 đặc trưng âm sắc (`librosa`):** 20 hệ số MFCC (mean & std), 20 hệ số Delta MFCC (mean & std), Spectral Centroid, Spectral Bandwidth, Spectral Rolloff, Spectral Flatness, 7 dải Spectral Contrast và Zero Crossing Rate.
-* **Phân loại & Tìm kiếm tương đồng:** Chuẩn hóa bằng `StandardScaler`, phân loại họ nhạc cụ bằng `ExtraTreesClassifier(n_estimators=300)` và xếp hạng Top-K mẫu gần nhất bằng độ đo **Cosine Similarity** trên không gian vector đặc trưng đã chuẩn hóa.
-
-### 4.3. Kết quả thực nghiệm & Hạn chế hiện tại
-* **Kết quả kiểm chứng chéo 4-fold theo mã nhạc cụ (1.040 mẫu train):** Accuracy `69.62%`, Macro-F1 `64.61%`.
-* **Kết quả trên tập kiểm thử nhạc cụ mới (360 mẫu test):**
-  * **Accuracy tổng thể:** `81.94%`
-  * **Macro-F1:** `81.91%`
-  * **Precision@5 (truy xuất mẫu cùng họ trong Top-5):** `68.67%`
-* **Trường hợp hệ thống còn xử lý sai:** Trên tập kiểm thử độc lập, họ **`string`** (nhạc cụ dây) còn bị phân loại nhầm sang **`guitar`** ở `31/90` mẫu (chủ yếu ở các nốt thuộc dải cao độ trầm C2–G3) và họ **`organ`** nhầm sang **`guitar`** ở `19/90` mẫu. Nguyên nhân là ở quãng trầm, đường bao phổ hài âm (harmonic envelope) và phân bố năng lượng MFCC của các mẫu dây trầm có độ chồng lấp cao với tiếng đàn guitar gảy đơn âm.
+### Kiến trúc hệ thống
+```text
+[Người dùng / Trình duyệt (Upload / Thu Micro / Nghe A-B / Đổi nhạc cụ)]
+        │  HTTP / HTML / JSON
+        ▼
+[Ứng dụng Web PHP 8.2+ (app-php/)] ◄──► [MySQL & Kho 300 tệp WAV (/storage/library/)]
+        │  REST API (Multipart / JSON: /health, /analyze, /convert, /index/rebuild)
+        ▼
+[Dịch vụ Python FastAPI :8000 (service-python/)]
+   ├── Tiền xử lý chống nhiễu: High-pass 55Hz (sosfiltfilt) + Adaptive Wiener + VAD
+   ├── Phân loại & Truy xuất: 140 đặc trưng (MFCC, Attack-Sustain, HPSS, Sub-band)
+   │                          + ExtraTrees (400 cây) + Cosine Similarity
+   └── Chuyển giai điệu:      pYIN + Onset Detection -> NSynth Sample Synthesis + OLA
+```
 
 ---
 
-## 5. Ví dụ dùng lại (Trình nghe nhúng & Nốt mẫu)
+## 3. Dữ liệu, Mô hình AI (`nsynth-timbre-v2`) & Kết quả đánh giá
 
-Dự án cung cấp sẵn trình nghe nhúng độc lập và bộ nốt mẫu để các nhóm/ứng dụng khác có thể tái sử dụng ngay:
+### 3.1. Dữ liệu & Bản quyền
+- **Dữ liệu âm thanh:** Tập con **Google Magenta NSynth** (`nsynth-valid` + `nsynth-test`, giấy phép **CC BY 4.0**), dải cao độ MIDI `36–84` (`C2–C6`).
+- **6 họ nhạc cụ đơn nguồn thuần nhất:** `bass` (`electronic`), `brass` (`acoustic`), `guitar` (`acoustic`), `keyboard` (`electronic`), `organ` (`electronic`), `string` (`acoustic`).
+- **Chia tập Group Split theo `instrument_code` (0 nhạc cụ trùng train/test):**
+  - Huấn luyện: **1.440 mẫu sạch** (`25` nhạc cụ) + **720 bản sao giả lập thu micro** (`bandpass 85–7200 Hz` + vang phòng `RT60 60–160 ms` + nhiễu hồng $1/f$ & nhiễu trắng ở SNR `15–26 dB`).
+  - Thư viện chuẩn: **300 mẫu** (`50` mẫu/họ lưu tại `app-php/storage/library/` và `database/seed/001_nsynth_seed.sql`).
+  - Kiểm thử độc lập: **480 mẫu** từ **6 nhạc cụ hoàn toàn chưa thấy khi train**.
 
-* **Tệp trình nghe nhúng:** `app-php/public/embed/index.html` (kèm trang minh họa tích hợp `app-php/public/embed/demo-host.html`).
-* **Hai nốt mẫu kiểm chứng đi kèm (`data/sample/demo/`):**
-  1. `data/sample/demo/case1_1_guitar_C4_guitar_acoustic_021-060-075.wav` (Nốt Đô C4 — Họ `guitar`)
-  2. `data/sample/demo/case1_2_organ_C4_organ_electronic_028-060-075.wav` (Nốt Đô C4 — Họ `organ`)
+### 3.2. Kết quả thực nghiệm (Nhạc cụ chưa thấy — `480` mẫu test)
 
-### Cách tích hợp vào trang web khác
-Nhúng đoạn mã HTML sau vào bất kỳ trang web nào khi dịch vụ PHP đang chạy tại cổng `8080`:
+| Chỉ số đánh giá | Phòng thu sạch (Clean) | Giả lập thu micro ồn 15 dB + Reverb |
+| :--- | :---: | :---: |
+| **Accuracy tổng thể** | **76.46%** | **66.46%** |
+| **Macro-F1** | **70.93%** | **62.77%** |
+| **Top-5 Timbre Retrieval Precision@5** | **60.92%** | **24.58%** |
+| **Kiểm chứng 4 tệp mẫu demo bảo vệ** | **PASS 4/4** | — |
 
+- Hiệu năng nổi bật từng họ trên tập sạch: `bass` (**100.0% F1**), `organ` (**99.4% F1**), `guitar` (**81.2% F1**), `keyboard` (**78.7% F1**), `brass` (**66.4% F1**, 100% Recall).
+- **Hạn chế ghi nhận:**
+  1. Trên tập kiểm thử độc lập, họ **`string`** (1 cây đàn dây lạ trong `nsynth-valid+test`) còn bị nhầm sang **`brass`** do cả hai đều có đặc trưng hài âm ngân kéo dài; hướng cải thiện là bổ sung thêm dữ liệu nhạc cụ dây từ `nsynth-train` hoặc TinySOL.
+  2. Tính năng chuyển giai điệu (`pYIN`) tối ưu cho **giai điệu đơn âm / 1 bè chính**; với bản nhạc đa âm có nhiều hợp âm chồng nhau cần nâng cấp bước tách nốt sang mô hình đa âm như Spotify `basic-pitch`.
+
+### 3.3. Tài liệu kỹ thuật chi tiết
+- Quy trình huấn luyện AI, chống nhiễu & chuyển giai điệu: [docs/ai-training-guide.md](docs/ai-training-guide.md)
+- Báo cáo đánh giá & Ma trận nhầm lẫn chi tiết: [docs/evaluation-report.md](docs/evaluation-report.md)
+- Đặc tả hợp đồng API (PHP ↔ Python v2): [docs/api-contract.md](docs/api-contract.md)
+- Nguồn dữ liệu & Ghi công bản quyền CC BY 4.0: [docs/licenses-and-sources.md](docs/licenses-and-sources.md)
+
+---
+
+## 4. Ví dụ dùng lại (Trình nghe nhúng `<iframe>` & Bộ mẫu demo)
+
+Nhúng đoạn mã sau vào bất kỳ trang web nào khi PHP đang chạy tại cổng `8083`:
 ```html
 <iframe
-  src="http://127.0.0.1:8080/embed/index.html"
+  src="http://localhost:8083/embed/index.html"
   title="Trình nhận dạng nhạc cụ nốt đơn"
   style="width: 100%; max-width: 560px; height: 280px; border: 1px solid #cbd5e1; border-radius: 8px;">
 </iframe>
 ```
-
-**Quy trình thử nghiệm dùng lại:**
-1. Mở trang `http://127.0.0.1:8080/embed/demo-host.html` (hoặc trang HTML có nhúng đoạn `<iframe>` trên).
-2. Trong khung nhúng, bấm chọn tệp `case1_1_guitar_C4_guitar_acoustic_021-060-075.wav` rồi nhấn **Gửi mẫu**.
-3. Khung nhúng gọi API `POST /api/analyze`, hiển thị họ nhạc cụ dự đoán (`guitar`), liệt kê danh sách mẫu gần nhất và cho phép nhấn **Phát: `<tên mẫu>`** để nghe trực tiếp âm thanh kết quả.
+- **Bộ mẫu demo nhận diện (`data/sample/demo/`):** `case1_1_guitar_C4_guitar_acoustic_014-060-075.wav`, `case1_2_organ_C4_organ_electronic_113-060-075.wav`, `case2_2_guitar_C5_guitar_acoustic_014-072-075.wav`.
+- **Bộ mẫu demo chuyển giai điệu (`data/sample/demo/converted/`):** `source_twinkle_melody.wav` cùng 6 bản chuyển đổi sang `guitar`, `organ`, `brass`, `keyboard`, `string`, `bass`.
 
 ---
 
-## 6. Cấu trúc thư mục & Thành viên Nhóm 08
+## 5. Cấu trúc thư mục, Giấy phép & Thành viên Nhóm 08
 
 ```text
 PTPMMNM-KHMT18-01-NHOM-08/
-├── app-php/                 # Ứng dụng Web PHP 8.2+, REST API, giao diện & widget nhúng
-├── data/                    # Dữ liệu mẫu thư viện và 4 tệp .wav phục vụ Ca Demo bảo vệ
-├── database/                # Lược đồ MySQL (001_init.sql) và dữ liệu khởi tạo 200 mẫu NSynth
-├── docs/                    # Đặc tả hợp đồng API, báo cáo đánh giá mô hình & bản quyền dữ liệu
-├── scripts/                 # Kịch bản cài đặt môi trường, nạp CSDL và chạy kiểm thử tự động
-├── service-python/          # Dịch vụ FastAPI, trích xuất đặc trưng Librosa, mô hình ML & pytest
-├── skills/                  # Thư viện Agent Skills chuẩn hóa quy tắc phát triển của nhóm
-├── CONTRIBUTING.md          # Quy trình tạo Issue, nhánh Git và Pull Request
+├── app-php/                 # Ứng dụng Web PHP 8.2+, REST API, giao diện, thu micro & widget nhúng
+├── data/                    # Dữ liệu mẫu, 4 tệp demo nhận diện & 6 bản demo chuyển giai điệu
+├── database/                # Lược đồ MySQL (001_init.sql) & SQL seed 300 mẫu NSynth (6 họ)
+├── docs/                    # Tài liệu huấn luyện AI, báo cáo đánh giá, hợp đồng API & bản quyền
+├── scripts/                 # Kịch bản tải dữ liệu, cài đặt môi trường & chạy kiểm thử
+├── service-python/          # Dịch vụ FastAPI, tiền xử lý chống nhiễu, mô hình ML, chuyển giai điệu & pytest
+├── skills/                  # Quy chuẩn phát triển & quy trình Git của nhóm
+├── CONTRIBUTING.md          # Quy trình tạo nhánh Git & Pull Request
 ├── LICENSE                  # Giấy phép mã nguồn mở MIT
-└── README.md                # Tài liệu hướng dẫn cài đặt, vận hành và dùng lại
+└── README.md                # Tài liệu hướng dẫn cài đặt, vận hành và đánh giá
 ```
+
+- **Giấy phép mã nguồn:** MIT License (xem `LICENSE`).
+- **Thư viện mã nguồn mở:** `FastAPI`, `Uvicorn`, `Librosa`, `SciPy`, `SoundFile`, `NumPy`, `Scikit-learn`, `Joblib`, `Pytest`, `PHP 8.2`, `MySQL 8.0`.
 
 | Thành viên | Vai trò & Phần phụ trách chính |
 | :--- | :--- |
-| **Nguyễn Xong Phi** | Kiến trúc hệ thống, dịch vụ Python FastAPI (`service-python/app/`), ghép nối tích hợp |
-| **Đoàn Đức Phúc** | Thiết kế CSDL MySQL (`database/`), Backend PHP (`app-php/src/`) & kiểm thử API |
-| **Nguyễn Đức Khoa** | Xử lý tập dữ liệu NSynth, trích xuất đặc trưng, huấn luyện & đánh giá mô hình ML (`training/`) |
+| **Nguyễn Xong Phi** | Kiến trúc hệ thống, khung dịch vụ Python FastAPI (`service-python/app/`), tích hợp hệ thống |
+| **Đoàn Đức Phúc** | Thiết kế CSDL MySQL (`database/`), REST API PHP (`app-php/src/Router.php`, `ApiController.php`, `PythonServiceClient.php`) & kiểm thử API |
+| **Nguyễn Đức Khoa** | Dữ liệu NSynth 6 họ, tiền xử lý chống nhiễu micro, 140 đặc trưng, huấn luyện/đánh giá `nsynth-timbre-v2`, thuật toán chuyển giai điệu (`melody_transfer.py`) & nối tích hợp AI vào Web |
 | **Lê Quốc Duy** | Giao diện người dùng responsive (`templates/`, `assets/`), widget nhúng (`embed/`) & tài liệu |
