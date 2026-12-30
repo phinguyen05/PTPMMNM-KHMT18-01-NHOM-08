@@ -6,6 +6,8 @@ final class AuthController
 {
     private UserModel $users;
     private string $templatesDir;
+    private ?array $resolvedUser = null;
+    private bool $userResolved = false;
 
     public function __construct(UserModel $users, string $templatesDir)
     {
@@ -15,8 +17,42 @@ final class AuthController
 
     public function currentUser(): ?array
     {
+        if ($this->userResolved) {
+            return $this->resolvedUser;
+        }
+        $this->userResolved = true;
+
         $u = $_SESSION['user'] ?? null;
-        return is_array($u) ? $u : null;
+        if (!is_array($u)) {
+            $this->resolvedUser = null;
+            return null;
+        }
+
+        // Giữ nguyên phiên Khách trải nghiệm (không có bản ghi trong MySQL)
+        if (($u['role'] ?? '') === 'guest' || ($u['provider'] ?? '') === 'guest') {
+            $this->resolvedUser = $u;
+            return $this->resolvedUser;
+        }
+
+        // Tài khoản thật: đối chiếu lại role & status trực tiếp từ bảng users
+        $id = (string) ($u['id'] ?? '');
+        if (!ctype_digit($id)) {
+            \App\AuthGuard::logoutUser();
+            $this->resolvedUser = null;
+            return null;
+        }
+
+        $fresh = $this->users->findById($id);
+        if (!$fresh || ($fresh['status'] ?? '') !== 'active') {
+            \App\AuthGuard::logoutUser();
+            $this->resolvedUser = null;
+            return null;
+        }
+
+        $sanitized = $this->users->sanitize($fresh);
+        $_SESSION['user'] = $sanitized;
+        $this->resolvedUser = $sanitized;
+        return $this->resolvedUser;
     }
 
     public function isGuest(): bool
@@ -55,6 +91,8 @@ final class AuthController
                         'role' => 'guest',
                         'provider' => 'guest',
                     ];
+                    $this->resolvedUser = $_SESSION['user'];
+                    $this->userResolved = true;
                     AppHelper::redirect(AppHelper::url('home'));
                 } elseif ($action === 'register') {
                     $authError = $this->register();
@@ -63,7 +101,8 @@ final class AuthController
                 }
             }
         }
-        $showFirstAdmin = $this->users->countAdmins() === 0 && AppConfig::adminEmailEnv() === '';
+
+        $showFirstAdmin = false;
         $csrf = AppHelper::csrfToken();
         $authMode = $mode;
         require $this->templatesDir . '/auth.php';
@@ -76,7 +115,6 @@ final class AuthController
         $email = mb_strtolower(trim((string) ($_POST['email'] ?? '')));
         $pw = (string) ($_POST['password'] ?? '');
         $confirm = (string) ($_POST['confirm_password'] ?? '');
-        $fam = (string) ($_POST['favorite_family'] ?? 'Dây');
 
         if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
             return 'Tên hiển thị phải từ 2 đến 80 ký tự.';
@@ -91,30 +129,28 @@ final class AuthController
             return 'Mật khẩu xác nhận không khớp.';
         }
         if ($this->users->findByEmail($email) !== null) {
-            return 'Email này đã được đăng ký. Vui lòng chuyển sang Đăng nhập.';
+            return 'Email này đã được đăng ký. Vui lòng chuyển sang đăng nhập.';
         }
 
-        // ADMIN_EMAIL trong .env/môi trường máy chủ luôn ưu tiên tuyệt đối
-        $adminEnv = AppConfig::adminEmailEnv();
-        if ($adminEnv !== '') {
-            $role = strcasecmp($email, $adminEnv) === 0 ? 'admin' : 'user';
-        } else {
-            $role = ($this->users->countAdmins() === 0 && !empty($_POST['claim_first_admin'])) ? 'admin' : 'user';
+        // Bắt buộc gán role = 'user', bỏ qua mọi tham số role/claim_first_admin từ client
+        try {
+            $record = $this->users->create([
+                'displayName' => $name,
+                'email' => $email,
+                'passwordHash' => password_hash($pw, PASSWORD_DEFAULT),
+                'role' => 'user',
+                'status' => 'active',
+            ]);
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '23000') {
+                return 'Email này đã được đăng ký. Vui lòng chuyển sang đăng nhập.';
+            }
+            throw $e;
         }
 
-        $record = $this->users->create([
-            'id' => 'usr_' . bin2hex(random_bytes(6)),
-            'displayName' => $name,
-            'email' => $email,
-            'passwordHash' => password_hash($pw, PASSWORD_DEFAULT),
-            'favoriteFamily' => in_array($fam, AppConfig::FAMILIES, true) ? $fam : 'Dây',
-            'provider' => 'email',
-            'role' => $role,
-            'createdAt' => gmdate('c'),
-        ]);
-
-        session_regenerate_id(true);
-        $_SESSION['user'] = $this->users->sanitize($record);
+        \App\AuthGuard::loginUser($record);
+        $this->resolvedUser = null;
+        $this->userResolved = false;
         AppHelper::redirect(AppHelper::url('home'));
         return null;
     }
@@ -124,11 +160,17 @@ final class AuthController
         $email = mb_strtolower(trim((string) ($_POST['email'] ?? '')));
         $pw = (string) ($_POST['password'] ?? '');
         $found = $this->users->findByEmail($email);
+
         if (!$found || empty($found['passwordHash']) || !password_verify($pw, (string) $found['passwordHash'])) {
             return 'Email hoặc mật khẩu không chính xác.';
         }
-        session_regenerate_id(true);
-        $_SESSION['user'] = $this->users->sanitize($found);
+        if (($found['status'] ?? 'active') !== 'active') {
+            return 'Tài khoản của bạn đã bị khóa.';
+        }
+
+        \App\AuthGuard::loginUser($found);
+        $this->resolvedUser = null;
+        $this->userResolved = false;
         AppHelper::redirect(AppHelper::url('home'));
         return null;
     }
@@ -136,8 +178,9 @@ final class AuthController
     public function handleLogout(): void
     {
         if (AppHelper::csrfValid($_POST['csrf_token'] ?? null)) {
-            $_SESSION = [];
-            session_destroy();
+            \App\AuthGuard::logoutUser();
+            $this->resolvedUser = null;
+            $this->userResolved = false;
         }
         AppHelper::redirect(AppHelper::url('home'));
     }

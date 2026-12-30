@@ -48,7 +48,22 @@ class Router
             $this->api->rebuildIndex();
             return true;
         }
-
+        if ($method === 'POST' && $path === '/api/auth/login') {
+            $this->api->login();
+            return true;
+        }
+        if ($method === 'POST' && $path === '/api/auth/register') {
+            $this->api->register();
+            return true;
+        }
+        if ($method === 'POST' && $path === '/api/auth/logout') {
+            $this->api->logout();
+            return true;
+        }
+        if ($method === 'GET' && $path === '/api/auth/me') {
+            $this->api->me();
+            return true;
+        }
         return false;
     }
 }

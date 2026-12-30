@@ -50,15 +50,31 @@ final class WebController
             ]);
         }
         if ($route === 'api_ai_recognize' && $method === 'POST') {
+            if (!$this->auth->isRegisteredUser()) {
+                AppHelper::jsonResponse(['ok' => false, 'error_code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập để sử dụng nhận diện AI.'], 401);
+                return;
+            }
             $this->handleApiAiRecognize();
         }
         if ($route === 'api_ai_retry' && $method === 'POST') {
+            if (!$this->auth->isRegisteredUser()) {
+                AppHelper::jsonResponse(['ok' => false, 'error_code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập để thử lại phân tích.'], 401);
+                return;
+            }
             $this->handleApiAiRetry();
         }
         if ($route === 'api_ai_convert' && $method === 'POST') {
+            if (!$this->auth->isRegisteredUser()) {
+                AppHelper::jsonResponse(['ok' => false, 'error_code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập để chuyển đổi giai điệu.'], 401);
+                return;
+            }
             $this->handleApiAiConvert();
         }
         if ($route === 'api_feedback' && $method === 'POST') {
+            if (!$this->auth->isRegisteredUser()) {
+                AppHelper::jsonResponse(['ok' => false, 'error_code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập để gửi phản hồi.'], 401);
+                return;
+            }
             $this->handleApiFeedback();
         }
         if ($route === 'logout' && $method === 'POST') {
@@ -67,8 +83,16 @@ final class WebController
         if ($route === 'login' || $route === 'register') {
             $this->auth->handleAuthPage($route);
         }
-        if ($route === 'admin' && !$this->auth->isAdmin()) {
-            AppHelper::redirect(AppHelper::url('home'));
+        if ($route === 'admin') {
+         if (!$this->auth->isRegisteredUser()) {
+             AppHelper::redirect(AppHelper::url('login'));
+            }
+         if (!$this->auth->isAdmin()) {
+             http_response_code(403);
+             header('Content-Type: text/html; charset=utf-8');
+             echo '<h1>403 - Không có quyền truy cập</h1><p>Chức năng này chỉ dành cho tài khoản quản trị.</p><a href="' . AppHelper::e(AppHelper::url('home')) . '">Về trang chủ</a>';
+             exit;
+             }
         }
 
         if ($method === 'GET' && in_array($route, ['home', 'library', 'search', 'compare'], true)) {
@@ -477,8 +501,13 @@ final class WebController
                 return ['Đã xóa phản hồi AI.', 'success'];
             }
             if ($action === 'user_role') {
-                $this->users->updateRole((string) ($_POST['user_id'] ?? ''), (string) ($_POST['role'] ?? 'user'));
-                return ['Đã cập nhật phân quyền tài khoản.', 'success'];
+             $targetId = (string) ($_POST['user_id'] ?? '');
+             $newRole = (string) ($_POST['role'] ?? 'user');
+             if ($targetId === (string) ($user['id'] ?? '') && $newRole !== 'admin') {
+                 return ['Không thể tự hạ quyền tài khoản quản trị đang đăng nhập.', 'error'];
+             }
+             $this->users->updateRole($targetId, $newRole);
+             return ['Đã cập nhật phân quyền tài khoản.', 'success'];
             }
         }
 
