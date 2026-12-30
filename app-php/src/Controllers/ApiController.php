@@ -67,6 +67,7 @@ class ApiController
 
     public function createSample(): void
     {
+        \App\AuthGuard::requireAdminJson(\App\Database::getConnection());
         $uploadError = $this->validateUploadedFile('file', 'Vui lòng chọn tệp âm thanh hợp lệ.');
         if ($uploadError !== null) {
             $this->json($uploadError['body'], $uploadError['status']);
@@ -128,6 +129,7 @@ class ApiController
 
     public function updateSample(int $id): void
     {
+        \App\AuthGuard::requireAdminJson(\App\Database::getConnection());
         $input = json_decode((string) file_get_contents('php://input'), true);
         if (!is_array($input)) {
             $input = $_POST;
@@ -310,6 +312,7 @@ class ApiController
 
     public function feedback(): void
     {
+        \App\AuthGuard::requireAuthJson(\App\Database::getConnection());
         $input = json_decode((string) file_get_contents('php://input'), true);
         if (!is_array($input)) {
             $input = $_POST;
@@ -335,6 +338,7 @@ class ApiController
 
     public function rebuildIndex(): void
     {
+        \App\AuthGuard::requireAdminJson(\App\Database::getConnection());
         $res = $this->sampleRepo->syncPythonIndex();
         if (!$res['ok']) {
             $this->json(['error_code' => $res['error_code'], 'message' => $res['message']], $res['http_code'] ?: 503);
@@ -442,5 +446,117 @@ class ApiController
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    public function login(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        $raw = json_decode((string) file_get_contents('php://input'), true);
+        $data = is_array($raw) ? $raw : $_POST;
+
+        $email = mb_strtolower(trim((string) ($data['email'] ?? '')));
+        $password = (string) ($data['password'] ?? '');
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
+            http_response_code(400);
+            echo json_encode(['error' => 'INVALID_CREDENTIALS', 'message' => 'Email hoặc mật khẩu không hợp lệ.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        $pdo = \App\Database::getConnection();
+        $stmt = $pdo->prepare('SELECT id, full_name, email, password_hash, role, status FROM users WHERE LOWER(email) = :email LIMIT 1');
+        $stmt->execute([':email' => $email]);
+        $user = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        if (!$user || !password_verify($password, (string) $user['password_hash'])) {
+            http_response_code(401);
+            echo json_encode(['error' => 'INVALID_CREDENTIALS', 'message' => 'Sai email hoặc mật khẩu.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+        if ($user['status'] !== 'active') {
+            http_response_code(403);
+            echo json_encode(['error' => 'ACCOUNT_LOCKED', 'message' => 'Tài khoản đã bị khóa.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        \App\AuthGuard::loginUser($user);
+        unset($user['password_hash']);
+        echo json_encode(['user' => $user], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function register(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        $raw = json_decode((string) file_get_contents('php://input'), true);
+        $data = is_array($raw) ? $raw : $_POST;
+
+        $fullName = trim((string) ($data['full_name'] ?? $data['display_name'] ?? ''));
+        $email = mb_strtolower(trim((string) ($data['email'] ?? '')));
+        $password = (string) ($data['password'] ?? '');
+
+        if (mb_strlen($fullName) < 2 || mb_strlen($fullName) > 120) {
+            http_response_code(400);
+            echo json_encode(['error' => 'INVALID_NAME', 'message' => 'Họ tên phải từ 2 đến 120 ký tự.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'INVALID_EMAIL', 'message' => 'Địa chỉ email không hợp lệ.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+        if (strlen($password) < 6) {
+            http_response_code(400);
+            echo json_encode(['error' => 'WEAK_PASSWORD', 'message' => 'Mật khẩu tối thiểu 6 ký tự.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        $pdo = \App\Database::getConnection();
+        $check = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = :email LIMIT 1');
+        $check->execute([':email' => $email]);
+        if ($check->fetch()) {
+            http_response_code(409);
+            echo json_encode(['error' => 'EMAIL_EXISTS', 'message' => 'Email này đã được đăng ký.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        // Bắt buộc gán role = 'user', bỏ qua mọi trường role từ phía client
+        $stmt = $pdo->prepare(
+            "INSERT INTO users (full_name, email, password_hash, role, status)
+             VALUES (:full_name, :email, :password_hash, 'user', 'active')"
+        );
+        $stmt->execute([
+            ':full_name' => $fullName,
+            ':email' => $email,
+            ':password_hash' => password_hash($password, PASSWORD_DEFAULT),
+        ]);
+
+        $user = [
+            'id' => (string) $pdo->lastInsertId(),
+            'full_name' => $fullName,
+            'email' => $email,
+            'role' => 'user',
+            'status' => 'active',
+        ];
+        \App\AuthGuard::loginUser($user);
+        http_response_code(201);
+        echo json_encode(['user' => $user], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function logout(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        \App\AuthGuard::logoutUser();
+        echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function me(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        $user = \App\AuthGuard::currentUser(\App\Database::getConnection());
+        if ($user === null) {
+            http_response_code(401);
+            echo json_encode(['error' => 'UNAUTHENTICATED', 'user' => null], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+        echo json_encode(['user' => $user], JSON_UNESCAPED_UNICODE);
     }
 }

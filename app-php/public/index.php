@@ -14,6 +14,7 @@ if (PHP_SAPI === 'cli-server') {
 }
 
 $rootDir = dirname(__DIR__);
+require_once $rootDir . '/src/AuthGuard.php';
 
 // 2. Phục vụ trực tiếp tệp âm thanh thư viện NSynth tại /storage/library/<filename>
 if ($method === 'GET' && str_starts_with($uriPath, '/storage/library/')) {
